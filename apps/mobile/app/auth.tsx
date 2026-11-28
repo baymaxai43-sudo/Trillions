@@ -18,6 +18,7 @@ import * as Linking from 'expo-linking';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../src/lib/supabase';
 import { signInWithGoogle } from '../src/lib/google';
+import { signInWithOAuthBrowser } from '../src/lib/oauth';
 import { colors, radius, space, type } from '../src/theme';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -104,18 +105,9 @@ export default function Auth() {
     setBusy('github');
     setMsg(null);
     try {
-      const redirectTo = Linking.createURL('auth-callback');
-      const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'github', options: { redirectTo, skipBrowserRedirect: true } });
-      if (error || !data?.url) throw error ?? new Error('Could not start GitHub sign-in');
-      const res = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-      if (res.type !== 'success') return;
-      const { queryParams } = Linking.parse(res.url);
-      const authCode = typeof queryParams?.code === 'string' ? queryParams.code : null;
-      if (!authCode) throw new Error(String(queryParams?.error_description ?? 'GitHub sign-in was cancelled'));
-      const { error: exErr } = await supabase.auth.exchangeCodeForSession(authCode);
-      if (exErr) throw exErr;
+      await signInWithOAuthBrowser('github');
     } catch (e) {
-      err((e as Error).message);
+      err((e as Error).message || 'GitHub sign-in failed.');
     } finally {
       setBusy(null);
     }

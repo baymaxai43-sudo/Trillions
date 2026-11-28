@@ -26,12 +26,6 @@
           "resizeMode": "contain",
           "backgroundColor": "#FFFFFF"
         }
-      ],
-      [
-        "@react-native-google-signin/google-signin",
-        {
-          "iosUrlScheme": "com.googleusercontent.apps.160713321951-3m81u5gkpsc6c12fhqn57gb0o4qb7cl5"
-        }
       ]
     ],
     "extra": {
