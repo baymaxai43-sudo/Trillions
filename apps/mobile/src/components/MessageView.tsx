@@ -54,17 +54,32 @@ export const MessageView = memo(function MessageView({
   reactionLive?: boolean;
 }) {
   if (m.role === 'user') {
-    return (
-      <View style={[s.userRow, !!reaction && s.userRowReacted]}>
-        <View style={s.userBubble}>
-          <Text style={s.userText} selectable>{m.content}</Text>
-          {!!reaction && <ReactionBadge emoji={reaction} animate={reactionLive} />}
-        </View>
-      </View>
-    );
+    return <UserMessage content={m.content} reaction={reaction} reactionLive={reactionLive} />;
   }
   return <AssistantMessage content={m.content} />;
 });
+
+/** One line reads as a pill; anything that wraps becomes a rounded card so long text stays inside the box. */
+function UserMessage({ content, reaction, reactionLive }: { content: string; reaction?: string | null; reactionLive?: boolean }) {
+  const [multiline, setMultiline] = useState(content.includes('\n'));
+  return (
+      <View style={[s.userRow, !!reaction && s.userRowReacted]}>
+        <View style={[s.userBubble, multiline && s.userBubbleMulti]}>
+          <Text
+            style={s.userText}
+            selectable
+            onTextLayout={(e) => {
+              const multi = e.nativeEvent.lines.length > 1;
+              if (multi !== multiline) setMultiline(multi);
+            }}
+          >
+            {content}
+          </Text>
+          {!!reaction && <ReactionBadge emoji={reaction} animate={reactionLive} />}
+        </View>
+      </View>
+  );
+}
 
 /** Short reply in the white card, then any summary cards; tapping one opens the full-screen sheet. */
 function AssistantMessage({ content }: { content: string }) {
@@ -110,6 +125,7 @@ const s = StyleSheet.create({
     paddingVertical: space(1.25),
     paddingHorizontal: space(2),
   },
+  userBubbleMulti: { borderRadius: radius.bubble, paddingVertical: space(1.5) },
   userText: { ...type.body, fontSize: 15.5, lineHeight: 22, color: colors.text, fontWeight: '500', flexShrink: 1 },
   assistantRow: { flexDirection: 'row', justifyContent: 'flex-start', marginVertical: space(0.75), paddingRight: '8%' },
   assistantCard: {
