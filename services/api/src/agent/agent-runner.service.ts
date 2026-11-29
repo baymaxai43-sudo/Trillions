@@ -7,6 +7,7 @@ import { ConnectionsService } from '../connect/connections.service';
 import { CONNECTORS, ConnectorId } from '../connect/providers';
 import { SupabaseService } from '../supabase/supabase.service';
 import { RunManager } from './run-manager.service';
+import { IDENTITY_RULES } from '../identity';
 import { redact, redactArgs, redactSecrets } from './secrets';
 import { ToolCallTextFilter } from './stream-filter';
 import { searchMemories } from './tools/builtin';
@@ -353,6 +354,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       o.depth === 0
         ? 'You are TRILLION, an autonomous AI agent that gets real work done for the user. For software work you act like a principal engineer.'
         : 'You are a TRILLION subagent. Complete the delegated goal with your tools, then reply with a concise, factual summary of what you found or did.',
+      IDENTITY_RULES,
       `Current time: ${now} (Africa/Lagos).`,
       o.depth === 0 && o.images?.length
         ? `The user attached ${o.images.length} photo(s) to this message. Look at them carefully and answer from what you actually see; say so if something is unclear or unreadable.`
