@@ -37,8 +37,8 @@ const INFO: Record<TokenConnectorId, ConnectorInfo> = {
     tokenUrl: 'https://github.com/settings/personal-access-tokens/new',
     howTo: [
       'Open GitHub → Settings → Developer settings → Personal access tokens.',
-      'Fine-grained (recommended): pick the repositories, then grant Contents, Pull requests, Issues: Read and write; Actions, Metadata: Read. Add Workflows: Read and write only if TRILLION should edit .github/workflows.',
-      'Classic also works: scopes repo and workflow.',
+      'Fine-grained (recommended): pick the repositories, then grant Contents, Pull requests, Issues: Read and write; Actions: Read and write; Metadata: Read. Add Administration: Read and write so TRILLION can create or change repos, and Workflows: Read and write if it should edit .github/workflows.',
+      'Classic also works: scopes repo, workflow, gist and delete_repo (only if you want it to delete repos).',
       'Set an expiry, generate, and paste the token here.',
     ],
     placeholder: 'github_pat_… or ghp_…',
@@ -107,7 +107,7 @@ export function oauthConfigured(p: TokenConnectorId): boolean {
 /** Where the app sends the user. `state` is a signed, expiring token naming the user. */
 export function authUrl(p: OAuthProvider, state: string): string {
   if (p === 'github') {
-    const q = new URLSearchParams({ client_id: env('GITHUB_CLIENT_ID'), redirect_uri: redirectUri(p), scope: 'repo read:user', state, allow_signup: 'false' });
+    const q = new URLSearchParams({ client_id: env('GITHUB_CLIENT_ID'), redirect_uri: redirectUri(p), scope: 'repo workflow delete_repo gist read:org read:user', state, allow_signup: 'false' });
     return `https://github.com/login/oauth/authorize?${q}`;
   }
   return `https://vercel.com/integrations/${encodeURIComponent(env('VERCEL_INTEGRATION_SLUG'))}/new?${new URLSearchParams({ state })}`;

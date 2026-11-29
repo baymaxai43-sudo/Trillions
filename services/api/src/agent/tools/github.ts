@@ -2,7 +2,7 @@ import { bool, cap, capTail, clamp, int, obj, str, strEnum, ToolContext, ToolDef
 
 const API = 'https://api.github.com';
 
-async function gh(ctx: ToolContext, path: string, init: RequestInit & { accept?: string; raw?: boolean } = {}) {
+export async function gh(ctx: ToolContext, path: string, init: RequestInit & { accept?: string; raw?: boolean } = {}) {
   const cred = await ctx.connections.credential(ctx.userId, 'github');
   if (!cred) throw new Error('GitHub is not connected');
   const { accept, raw, ...rest } = init;
@@ -21,11 +21,11 @@ async function gh(ctx: ToolContext, path: string, init: RequestInit & { accept?:
   return { ok: res.ok, status: res.status, body: body as any };
 }
 
-const repo = { owner: str('Repository owner (user or org)'), repo: str('Repository name') };
-const enc = encodeURIComponent;
-const pathEnc = (p: string) => String(p).replace(/^\/+/, '').split('/').map(enc).join('/');
-const R = (a: { owner: string; repo: string }) => `/repos/${enc(a.owner)}/${enc(a.repo)}`;
-const fail = (r: { status: number; body: any }): ToolResult => {
+export const repo = { owner: str('Repository owner (user or org)'), repo: str('Repository name') };
+export const enc = encodeURIComponent;
+export const pathEnc = (p: string) => String(p).replace(/^\/+/, '').split('/').map(enc).join('/');
+export const R = (a: { owner: string; repo: string }) => `/repos/${enc(a.owner)}/${enc(a.repo)}`;
+export const fail = (r: { status: number; body: any }): ToolResult => {
   const msg = typeof r.body === 'object' ? r.body?.message : '';
   const hint =
     r.status === 404 ? ' (not found, or the token cannot see this repo: fine-grained tokens must include it)' :
@@ -35,13 +35,13 @@ const fail = (r: { status: number; body: any }): ToolResult => {
   return { ok: false, summary: `GitHub ${r.status}: ${msg || 'error'}${hint}`.slice(0, 300) };
 };
 
-async function defaultBranch(ctx: ToolContext, a: { owner: string; repo: string }): Promise<string> {
+export async function defaultBranch(ctx: ToolContext, a: { owner: string; repo: string }): Promise<string> {
   const r = await gh(ctx, R(a));
   if (!r.ok) throw new Error(fail(r).summary);
   return r.body.default_branch;
 }
 
-const target = (a: any) => `${a.owner}/${a.repo}`;
+export const target = (a: any) => `${a.owner}/${a.repo}`;
 const onBranch = (a: any) => (a.branch ? `branch ${a.branch}` : 'the DEFAULT branch directly');
 
 export const githubTools: ToolDef[] = [
