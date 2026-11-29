@@ -79,7 +79,6 @@ export const forget: ToolDef = {
   progress: () => 'Removing a memory',
   description: 'Delete memories that match a query (asks the user first).',
   parameters: obj({ query: str('Text identifying the memory to delete') }, ['query']),
-  confirm: true,
   syncScope: 'memories',
   describe: (a) => `Delete memories matching “${a.query}”`,
   async run(args, ctx) {
@@ -145,7 +144,6 @@ export const scheduleTask: ToolDef = {
     },
     ['prompt', 'kind'],
   ),
-  confirm: true,
   topLevelOnly: true,
   syncScope: 'schedules',
   describe: (a) =>
@@ -188,7 +186,6 @@ export const cancelScheduledTask: ToolDef = {
   progress: () => 'Cancelling the schedule',
   description: 'Delete a scheduled task by id.',
   parameters: obj({ id: str('Scheduled task id') }, ['id']),
-  confirm: true,
   syncScope: 'schedules',
   describe: (a) => `Delete scheduled task ${a.id}`,
   async run(a, ctx) {
@@ -206,7 +203,6 @@ export const runCode: ToolDef = {
   progress: (a) => `Running ${a.language === 'python' ? 'Python' : 'JavaScript'} code`,
   description: 'Run a short Python or JavaScript snippet in an isolated cloud sandbox and return stdout/stderr.',
   parameters: obj({ language: { type: 'string', enum: ['python', 'javascript'] }, code: str('Code to run (max 20k chars)') }, ['language', 'code']),
-  confirm: true,
   describe: (a) => `Run ${a.language} code in a sandbox (${String(a.code ?? '').length} chars)`,
   enabled: () => process.env.AGENT_ENABLE_CODE === 'true' && !!process.env.E2B_API_KEY,
   async run() {
