@@ -6,11 +6,19 @@ import { connectWithOAuth, listProviders, PROVIDER_MONO, ProviderId, saveToken }
 import { colors, radius, space, type } from '../theme';
 import { Glass } from './Glass';
 
-/** Provider monogram tile. */
+/** Brand logos where the icon font has them; monograms for the rest. */
+const PROVIDER_LOGO: Partial<Record<ProviderId, 'logo-github' | 'logo-vercel'>> = { github: 'logo-github', vercel: 'logo-vercel' };
+
+/** Provider logo tile. */
 export function ProviderMark({ id, on }: { id: ProviderId; on?: boolean }) {
+  const logo = PROVIDER_LOGO[id];
   return (
     <View style={[s.mark, on && s.markOn]}>
-      <Text style={[s.markText, on && s.markTextOn]}>{PROVIDER_MONO[id] ?? id.slice(0, 2).toUpperCase()}</Text>
+      {logo ? (
+        <Ionicons name={logo} size={id === 'vercel' ? 18 : 22} color={on ? '#fff' : colors.text} />
+      ) : (
+        <Text style={[s.markText, on && s.markTextOn]}>{PROVIDER_MONO[id] ?? id.slice(0, 2).toUpperCase()}</Text>
+      )}
     </View>
   );
 }
@@ -118,7 +126,7 @@ export function OAuthButton({ provider, label, onConnected }: { provider: Provid
           <ActivityIndicator color="#fff" size="small" />
         ) : (
           <View style={s.oauthRow}>
-            <Ionicons name={provider === 'github' ? 'logo-github' : 'triangle'} size={provider === 'github' ? 18 : 14} color="#fff" />
+            <Ionicons name={provider === 'github' ? 'logo-github' : 'logo-vercel'} size={provider === 'github' ? 18 : 15} color="#fff" />
             <Text style={s.btnText}>Continue with {label}</Text>
           </View>
         )}
