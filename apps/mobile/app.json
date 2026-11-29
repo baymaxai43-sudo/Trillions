@@ -34,6 +34,12 @@
           "cameraPermission": "TRILLION uses the camera when you take a photo to send.",
           "microphonePermission": false
         }
+      ],
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.955533860275-15jodg3qr0bfl501qq6dom451ijbs4qg"
+        }
       ]
     ],
     "extra": {
