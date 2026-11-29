@@ -1,6 +1,6 @@
 import { clamp, int, obj, str, ToolContext, ToolDef, ToolResult } from './types';
 
-async function nf(ctx: ToolContext, path: string, init: RequestInit = {}) {
+export async function nf(ctx: ToolContext, path: string, init: RequestInit = {}) {
   const cred = await ctx.connections.credential(ctx.userId, 'netlify');
   if (!cred) throw new Error('Netlify is not connected');
   const res = await fetch(`https://api.netlify.com/api/v1${path}`, {
@@ -10,8 +10,8 @@ async function nf(ctx: ToolContext, path: string, init: RequestInit = {}) {
   });
   return { ok: res.ok, status: res.status, body: (await res.json().catch(() => null)) as any };
 }
-const fail = (r: any): ToolResult => ({ ok: false, summary: `Netlify ${r.status}: ${r.body?.message ?? 'error'}`.slice(0, 300) });
-const enc = encodeURIComponent;
+export const fail = (r: any): ToolResult => ({ ok: false, summary: `Netlify ${r.status}: ${r.body?.message ?? 'error'}`.slice(0, 300) });
+export const enc = encodeURIComponent;
 
 export const netlifyTools: ToolDef[] = [
   {

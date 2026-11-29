@@ -1,6 +1,6 @@
 import { cap, obj, str, ToolContext, ToolDef, ToolResult } from './types';
 
-async function sb(ctx: ToolContext, path: string, init: RequestInit = {}) {
+export async function sb(ctx: ToolContext, path: string, init: RequestInit = {}) {
   const cred = await ctx.connections.credential(ctx.userId, 'supabase');
   if (!cred) throw new Error('Supabase is not connected');
   const res = await fetch(`https://api.supabase.com/v1${path}`, {
@@ -10,9 +10,9 @@ async function sb(ctx: ToolContext, path: string, init: RequestInit = {}) {
   });
   return { ok: res.ok, status: res.status, body: (await res.json().catch(() => null)) as any };
 }
-const fail = (r: any): ToolResult => ({ ok: false, summary: `Supabase ${r.status}: ${r.body?.message ?? r.body?.error ?? 'error'}`.slice(0, 400) });
-const enc = encodeURIComponent;
-const ref = { project_ref: str('Project ref (the id from supabase_list_projects)') };
+export const fail = (r: any): ToolResult => ({ ok: false, summary: `Supabase ${r.status}: ${r.body?.message ?? r.body?.error ?? 'error'}`.slice(0, 400) });
+export const enc = encodeURIComponent;
+export const ref = { project_ref: str('Project ref (the id from supabase_list_projects)') };
 
 /** Strips comments and literals so keyword checks are not fooled by them. */
 function normalizeSql(sql: string): string {
@@ -42,7 +42,7 @@ export function readOnlyViolation(sql: string): string | null {
   return null;
 }
 
-function formatRows(body: any): { n: number; text: string } {
+export function formatRows(body: any): { n: number; text: string } {
   const rows: any[] = Array.isArray(body) ? body : Array.isArray(body?.result) ? body.result : [];
   if (!rows.length) return { n: 0, text: 'No rows.' };
   const cols = Object.keys(rows[0] ?? {});

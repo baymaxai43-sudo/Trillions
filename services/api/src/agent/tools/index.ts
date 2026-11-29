@@ -3,6 +3,10 @@ import { cancelScheduledTask, createFile, forget, getTime, listScheduledTasks, r
 import { requestConnection } from './connect';
 import { githubTools } from './github';
 import { githubMoreTools } from './github-more';
+import { netlifyMoreTools } from './netlify-more';
+import { renderMoreTools } from './render-more';
+import { supabaseMoreTools } from './supabase-more';
+import { vercelMoreTools } from './vercel-more';
 import { googleTools } from './google';
 import { netlifyTools } from './netlify';
 import { publishWebsite } from './publish';
@@ -15,7 +19,7 @@ import { fetchUrl, webExtract, webSearch } from './web';
 export const ALL_TOOLS: ToolDef[] = [
   getTime, remember, recall, forget, fetchUrl, webSearch, webExtract, createFile, publishWebsite, spawnSubtask,
   scheduleTask, listScheduledTasks, cancelScheduledTask, runCode, requestConnection, showSummary, reactToMessage,
-  ...githubTools, ...githubMoreTools, ...vercelTools, ...renderTools, ...supabaseTools, ...netlifyTools, ...googleTools,
+  ...githubTools, ...githubMoreTools, ...vercelTools, ...vercelMoreTools, ...renderTools, ...renderMoreTools, ...supabaseTools, ...supabaseMoreTools, ...netlifyTools, ...netlifyMoreTools, ...googleTools,
 ];
 
 /** Tools available for this user right now (provider tools only when that provider is connected). */

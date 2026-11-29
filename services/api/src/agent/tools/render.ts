@@ -1,6 +1,6 @@
 import { capTail, clamp, int, obj, str, ToolContext, ToolDef, ToolResult } from './types';
 
-async function rd(ctx: ToolContext, path: string, init: RequestInit = {}) {
+export async function rd(ctx: ToolContext, path: string, init: RequestInit = {}) {
   const cred = await ctx.connections.credential(ctx.userId, 'render');
   if (!cred) throw new Error('Render is not connected');
   const res = await fetch(`https://api.render.com/v1${path}`, {
@@ -10,9 +10,9 @@ async function rd(ctx: ToolContext, path: string, init: RequestInit = {}) {
   });
   return { ok: res.ok, status: res.status, body: (await res.json().catch(() => null)) as any };
 }
-const fail = (r: any): ToolResult => ({ ok: false, summary: `Render ${r.status}: ${r.body?.message ?? 'error'}`.slice(0, 300) });
-const enc = encodeURIComponent;
-const svc = { serviceId: str('Service id (srv-…)') };
+export const fail = (r: any): ToolResult => ({ ok: false, summary: `Render ${r.status}: ${r.body?.message ?? 'error'}`.slice(0, 300) });
+export const enc = encodeURIComponent;
+export const svc = { serviceId: str('Service id (srv-…)') };
 
 export const renderTools: ToolDef[] = [
   {

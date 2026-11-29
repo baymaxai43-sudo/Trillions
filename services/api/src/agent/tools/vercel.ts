@@ -1,6 +1,6 @@
 import { capTail, clamp, int, obj, str, ToolContext, ToolDef, ToolResult } from './types';
 
-async function vc(ctx: ToolContext, path: string, init: RequestInit & { teamId?: string } = {}) {
+export async function vc(ctx: ToolContext, path: string, init: RequestInit & { teamId?: string } = {}) {
   const cred = await ctx.connections.credential(ctx.userId, 'vercel');
   if (!cred) throw new Error('Vercel is not connected');
   const { teamId: override, ...rest } = init;
@@ -13,9 +13,9 @@ async function vc(ctx: ToolContext, path: string, init: RequestInit & { teamId?:
   });
   return { ok: res.ok, status: res.status, body: (await res.json().catch(() => null)) as any };
 }
-const fail = (r: any): ToolResult => ({ ok: false, summary: `Vercel ${r.status}: ${r.body?.error?.message ?? 'error'}${r.status === 403 || r.status === 404 ? ' (if the project is in a team, pass teamId; see vercel_list_projects)' : ''}`.slice(0, 300) });
-const team = { teamId: str('Team id or slug when the project belongs to a team (optional)') };
-const enc = encodeURIComponent;
+export const fail = (r: any): ToolResult => ({ ok: false, summary: `Vercel ${r.status}: ${r.body?.error?.message ?? 'error'}${r.status === 403 || r.status === 404 ? ' (if the project is in a team, pass teamId; see vercel_list_projects)' : ''}`.slice(0, 300) });
+export const team = { teamId: str('Team id or slug when the project belongs to a team (optional)') };
+export const enc = encodeURIComponent;
 
 export const vercelTools: ToolDef[] = [
   {

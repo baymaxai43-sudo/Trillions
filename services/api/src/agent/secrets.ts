@@ -36,6 +36,10 @@ export const redact = (text: string) => redactSecrets(text).text;
 export function redactArgs<T>(v: T): T {
   if (typeof v === 'string') return redact(v) as unknown as T;
   if (Array.isArray(v)) return v.map(redactArgs) as unknown as T;
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactArgs(x)])) as T;
+  // Values of env vars / secrets the model was asked to set are never echoed into logs, steps or the approval sheet.
+  if (v && typeof v === 'object')
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, /^(value|password|db_pass|secret|token|api_key)$/i.test(k) && typeof x === 'string' && x ? '•••• (hidden)' : redactArgs(x)]),
+    ) as T;
   return v;
 }
