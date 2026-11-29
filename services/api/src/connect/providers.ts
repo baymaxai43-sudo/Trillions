@@ -25,6 +25,8 @@ export interface ConnectorInfo {
   /** Short steps, including the scopes/permissions TRILLION needs. */
   howTo: string[];
   placeholder: string;
+  /** True when the server has this provider's OAuth app, so the app can show "Connect with …". */
+  oauth?: boolean;
 }
 
 const INFO: Record<TokenConnectorId, ConnectorInfo> = {
@@ -84,7 +86,63 @@ const INFO: Record<TokenConnectorId, ConnectorInfo> = {
 };
 
 export function connectorInfo(): ConnectorInfo[] {
-  return CONNECTORS.map((id) => INFO[id]);
+  return CONNECTORS.map((id) => ({ ...INFO[id], oauth: oauthConfigured(id) }));
+}
+
+// ---- OAuth (GitHub OAuth App, Vercel Integration). Pasted tokens stay as the fallback. ----
+
+export type OAuthProvider = 'github' | 'vercel';
+export const isOAuthProvider = (p: string): p is OAuthProvider => p === 'github' || p === 'vercel';
+
+const env = (k: string) => process.env[k]?.trim() || '';
+const apiBase = () => (env('API_PUBLIC_URL') || 'https://trillion-api.onrender.com').replace(/\/$/, '');
+export const redirectUri = (p: OAuthProvider) => `${apiBase()}/v1/connect/${p}/callback`;
+
+export function oauthConfigured(p: TokenConnectorId): boolean {
+  if (p === 'github') return !!(env('GITHUB_CLIENT_ID') && env('GITHUB_CLIENT_SECRET'));
+  if (p === 'vercel') return !!(env('VERCEL_CLIENT_ID') && env('VERCEL_CLIENT_SECRET') && env('VERCEL_INTEGRATION_SLUG'));
+  return false;
+}
+
+/** Where the app sends the user. `state` is a signed, expiring token naming the user. */
+export function authUrl(p: OAuthProvider, state: string): string {
+  if (p === 'github') {
+    const q = new URLSearchParams({ client_id: env('GITHUB_CLIENT_ID'), redirect_uri: redirectUri(p), scope: 'repo read:user', state, allow_signup: 'false' });
+    return `https://github.com/login/oauth/authorize?${q}`;
+  }
+  return `https://vercel.com/integrations/${encodeURIComponent(env('VERCEL_INTEGRATION_SLUG'))}/new?${new URLSearchParams({ state })}`;
+}
+
+/** Trades the one-time code for a token, then checks it like a pasted one. Never logs tokens. */
+export async function exchangeCode(p: OAuthProvider, code: string): Promise<TokenSet> {
+  if (p === 'github') {
+    const res = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'trillion-agent' },
+      body: JSON.stringify({ client_id: env('GITHUB_CLIENT_ID'), client_secret: env('GITHUB_CLIENT_SECRET'), code, redirect_uri: redirectUri(p) }),
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    const b = (await res.json().catch(() => ({}))) as any;
+    if (!res.ok || !b.access_token) throw new Error(`GitHub token exchange failed (${res.status}): ${b.error ?? ''}`);
+    const t = await validateToken('github', b.access_token);
+    return { ...t, scopes: b.scope ?? t.scopes, meta: { ...(t.meta ?? {}), kind: 'oauth' } };
+  }
+  const res = await fetch('https://api.vercel.com/v2/oauth/access_token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: env('VERCEL_CLIENT_ID'), client_secret: env('VERCEL_CLIENT_SECRET'), code, redirect_uri: redirectUri(p) }),
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+  const b = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok || !b.access_token) throw new Error(`Vercel token exchange failed (${res.status}): ${b.error?.message ?? b.error ?? ''}`);
+  const teamId: string | null = b.team_id ?? null;
+  // A team install's token only works with ?teamId=…; label it with the team's name when we can read it.
+  let label = 'Vercel';
+  const who = teamId
+    ? await getJson(`https://api.vercel.com/v2/teams/${encodeURIComponent(teamId)}`, b.access_token).catch(() => null)
+    : await getJson('https://api.vercel.com/v2/user', b.access_token).catch(() => null);
+  if (who?.ok) label = teamId ? (who.body?.name ?? who.body?.slug ?? 'Vercel team') : (who.body?.user?.username ?? who.body?.user?.email ?? 'Vercel');
+  return { accessToken: b.access_token, label, meta: { kind: 'oauth', teamId, installationId: b.installation_id ?? null } };
 }
 export const infoFor = (p: TokenConnectorId): ConnectorInfo => INFO[p];
 

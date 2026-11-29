@@ -5,7 +5,7 @@ import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassBackdrop, Glass } from '../src/components/Glass';
 import { BackHeader } from '../src/components/TopBar';
-import { HowTo, ProviderMark, TokenForm } from '../src/components/ConnectCard';
+import { ConnectOptions, ProviderMark } from '../src/components/ConnectCard';
 import { disconnectProvider, listProviders, Provider, ProviderId } from '../src/lib/connectors';
 import { userInfo, useSession } from '../src/lib/session';
 import { useSync } from '../src/lib/sync';
@@ -161,12 +161,14 @@ export default function Connections() {
                       </Pressable>
                       {expanded && (
                         <View style={s.expand}>
-                          <HowTo steps={p.howTo} tokenUrl={p.tokenUrl} label={p.label} />
-                          <TokenForm
+                          <ConnectOptions
                             provider={p.id}
                             label={p.label}
+                            oauth={p.oauth}
+                            howTo={p.howTo}
+                            tokenUrl={p.tokenUrl}
                             placeholder={p.placeholder}
-                            onSaved={async () => {
+                            onConnected={async () => {
                               setOpen(null);
                               await load();
                             }}
