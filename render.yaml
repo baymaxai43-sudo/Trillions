@@ -57,6 +57,9 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
+      # Optional: several Tavily keys, comma-separated. Requests rotate across them and skip a key that runs out.
+      - key: TAVILY_API_KEYS
+        sync: false
       - key: BRAVE_API_KEY
         sync: false
       - key: E2B_API_KEY

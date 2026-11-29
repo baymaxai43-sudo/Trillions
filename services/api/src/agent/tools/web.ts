@@ -80,20 +80,49 @@ const USE_NOTE =
   '(For you, not the user: answer in your own words from these results. Keep only what answers the question, drop ads, boilerplate and repeats, ' +
   'never paste raw snippets, lists of results or long quotes, and mention at most 1-3 source links that matter.)';
 
-const tavilyKey = () => process.env.TAVILY_API_KEY?.trim() || '';
+/**
+ * Tavily key pool. TAVILY_API_KEYS (or TAVILY_API_KEY) may hold several comma-separated keys.
+ * Requests rotate round-robin across keys; a key that hits its limit or is rejected rests and the next one is tried.
+ */
+const tavilyKeys = () =>
+  [...new Set(`${process.env.TAVILY_API_KEYS ?? ''},${process.env.TAVILY_API_KEY ?? ''}`.split(/[,\s]+/).map((k) => k.trim()).filter(Boolean))];
+const tavilyKey = () => tavilyKeys()[0] ?? '';
+let tavilyNext = 0;
+/** key -> time (ms) until which it is skipped. */
+const tavilyResting = new Map<string, number>();
+const REST_LIMIT_MS = 60 * 60_000; // out of credits / rate-limited: rest an hour
+const REST_BAD_MS = 24 * 60 * 60_000; // rejected key: rest a day
 
 async function tavily(path: 'search' | 'extract', body: Record<string, unknown>, signal: AbortSignal): Promise<any> {
-  const res = await fetch(`https://api.tavily.com/${path}`, {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tavilyKey()}` },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const hint = res.status === 401 ? ' (check TAVILY_API_KEY)' : res.status === 429 || res.status === 432 || res.status === 433 ? ' (Tavily limit reached)' : '';
-    throw new Error(`Tavily ${path} failed (${res.status})${hint}`);
+  const keys = tavilyKeys();
+  if (!keys.length) throw new Error('Tavily is not configured');
+  const now = Date.now();
+  const start = tavilyNext++ % keys.length;
+  const order = keys.map((_, i) => keys[(start + i) % keys.length]);
+  // Prefer keys that are not resting; if all are, still try them (a rest may have been too cautious).
+  const ready = order.filter((k) => (tavilyResting.get(k) ?? 0) <= now);
+  const tryKeys = ready.length ? ready : order;
+  let lastStatus = 0;
+  for (const key of tryKeys) {
+    const res = await fetch(`https://api.tavily.com/${path}`, {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      tavilyResting.delete(key);
+      return res.json();
+    }
+    lastStatus = res.status;
+    // 429 rate limit, 432 plan limit, 433 pay-as-you-go limit: out of credits for now. 401/403: bad or revoked key.
+    if ([429, 432, 433].includes(res.status)) tavilyResting.set(key, Date.now() + REST_LIMIT_MS);
+    else if ([401, 403].includes(res.status)) tavilyResting.set(key, Date.now() + REST_BAD_MS);
+    else break; // a request error (400) or server error would fail the same way on every key
   }
-  return res.json();
+  const hint =
+    lastStatus === 401 || lastStatus === 403 ? ' (check the Tavily API keys)' : [429, 432, 433].includes(lastStatus) ? ' (all Tavily keys are out of credits right now)' : '';
+  throw new Error(`Tavily ${path} failed (${lastStatus})${hint}`);
 }
 
 export const webSearch: ToolDef = {
