@@ -28,3 +28,4 @@ export function toolsFor(connected: ConnectorId[], depth: number): ToolDef[] {
 export const isPrivateTool = (t: ToolDef) => t.private ?? !!t.provider;
 
 export * from './types';
+export * from './toolsets';

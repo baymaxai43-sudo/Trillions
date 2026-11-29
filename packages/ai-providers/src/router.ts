@@ -29,7 +29,8 @@ export function candidates(req: RouteRequest, pool: KeyPool): ModelInfo[] {
   const order: ModelInfo['tier'][] = chars > 6000 ? ['smart', 'balanced', 'fast'] : ['fast', 'balanced', 'smart'];
   const byTier = [...usable].sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier));
   // Preferred models go first when usable (keys present, enabled); the rest stay as fallbacks.
-  const preferred = (process.env.AI_PREFERRED_MODELS ?? 'gemini-3.1-pro-preview,gemini-3.1-flash-lite')
+  // The fast model leads by default: Pro thinks much longer before its first word.
+  const preferred = (process.env.AI_PREFERRED_MODELS ?? 'gemini-3.1-flash-lite')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);

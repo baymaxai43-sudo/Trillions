@@ -5,7 +5,7 @@ import { GenerateInput, ProviderAdapter, ProviderError, StreamChunk } from './ty
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 /** Tool calling goes through Gemini's OpenAI-compatible endpoint, keeping thought signatures. */
-const compat = openAiCompatible('gemini', `${BASE}/openai`, {}, { keepExtraContent: true, omitTemperature: true });
+const compat = openAiCompatible('gemini', `${BASE}/openai`, {}, { keepExtraContent: true, omitTemperature: true, effort: 'reasoning_effort' });
 
 export const gemini: ProviderAdapter = {
   id: 'gemini',

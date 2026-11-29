@@ -15,6 +15,16 @@ export interface CompatOptions {
   keepExtraContent?: boolean;
   /** Leave temperature at the provider default (Gemini 3 recommends 1.0). */
   omitTemperature?: boolean;
+  /** How this provider takes a thinking level: OpenAI-style reasoning_effort, OpenRouter's reasoning object, or not at all. */
+  effort?: 'reasoning_effort' | 'reasoning_effort_no_minimal' | 'openrouter';
+}
+
+function effortParams(opts: CompatOptions, model: string, effort?: string): Record<string, unknown> {
+  if (!effort || !opts.effort) return {};
+  if (opts.effort === 'openrouter') return { reasoning: { effort: effort === 'minimal' ? 'low' : effort } };
+  // gpt-oss on Groq takes low/medium/high only.
+  if (opts.effort === 'reasoning_effort_no_minimal' || !/gemini/.test(model)) return { reasoning_effort: effort === 'minimal' ? 'low' : effort };
+  return { reasoning_effort: effort };
 }
 
 const SKIP_SIGNATURE = 'skip_thought_signature_validator';
@@ -100,6 +110,7 @@ export function openAiCompatible(
           stream_options: { include_usage: true },
           ...(input.tools?.length ? { tools: input.tools, tool_choice: input.toolChoice ?? 'auto' } : {}),
           ...(input.json ? { response_format: { type: 'json_object' } } : {}),
+          ...effortParams(opts, input.model, input.effort),
         }),
       });
       if (!res.ok) {
@@ -153,8 +164,8 @@ export async function* parseToolStream(lines: AsyncIterable<string>): AsyncGener
   yield { type: 'finish', reason: finish };
 }
 
-export const groq = openAiCompatible('groq', 'https://api.groq.com/openai/v1');
+export const groq = openAiCompatible('groq', 'https://api.groq.com/openai/v1', {}, { effort: 'reasoning_effort_no_minimal' });
 export const openrouter = openAiCompatible('openrouter', 'https://openrouter.ai/api/v1', {
   'HTTP-Referer': 'https://trillion.app',
   'X-Title': 'TRILLION',
-});
+}, { effort: 'openrouter' });

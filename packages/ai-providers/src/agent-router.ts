@@ -2,7 +2,7 @@ import { gemini } from './gemini';
 import { KeyPool } from './key-pool';
 import { groq, openrouter } from './openai-compatible';
 import { candidates } from './router';
-import { AgentMessage, hasImages, ProviderAdapter, ProviderError, ProviderId, textOf, ToolCall, ToolSpec } from './types';
+import { AgentMessage, Effort, hasImages, ProviderAdapter, ProviderError, ProviderId, textOf, ToolCall, ToolSpec } from './types';
 
 const ADAPTERS: Record<ProviderId, ProviderAdapter> = { gemini, groq, openrouter };
 
@@ -14,13 +14,16 @@ export interface ToolTurnRequest {
   json?: boolean;
   maxTokens?: number;
   signal?: AbortSignal;
+  effort?: Effort;
+  /** Give up on a model that has sent nothing for this long and try the next one (default 20s). */
+  firstChunkTimeoutMs?: number;
 }
 
 export type ToolTurnEvent =
   | { type: 'meta'; model: string; provider: ProviderId }
   | { type: 'delta'; text: string }
   | { type: 'usage'; inputTokens: number; outputTokens: number }
-  | { type: 'end'; text: string; toolCalls: ToolCall[]; finish: string }
+  | { type: 'end'; text: string; toolCalls: ToolCall[]; finish: string; timing?: { ttftMs: number; totalMs: number; model: string } }
   | { type: 'error'; message: string; details?: string };
 
 /**
@@ -50,6 +53,12 @@ export async function* routeToolTurn(req: ToolTurnRequest, pool: KeyPool): Async
     let text = '';
     let toolCalls: ToolCall[] = [];
     let finish = 'stop';
+    // A model that stays silent too long gets abandoned for the next candidate (nothing was shown yet).
+    const stall = new AbortController();
+    const t0 = Date.now();
+    let ttft = 0;
+    const timer = setTimeout(() => stall.abort(new Error('first-chunk timeout')), req.firstChunkTimeoutMs ?? 20_000);
+    const signal = req.signal ? AbortSignal.any([req.signal, stall.signal]) : stall.signal;
     try {
       for await (const chunk of ADAPTERS[model.provider].streamTools!(
         {
@@ -59,12 +68,15 @@ export async function* routeToolTurn(req: ToolTurnRequest, pool: KeyPool): Async
           toolChoice: req.toolChoice,
           json: req.json,
           maxTokens: req.maxTokens,
-          signal: req.signal,
+          signal,
+          effort: req.effort,
         },
         key,
       )) {
         if (!started) {
           started = true;
+          ttft = Date.now() - t0;
+          clearTimeout(timer);
           yield { type: 'meta', model: model.id, provider: model.provider };
         }
         if (chunk.type === 'delta') {
@@ -74,10 +86,20 @@ export async function* routeToolTurn(req: ToolTurnRequest, pool: KeyPool): Async
         else if (chunk.type === 'tool_calls') toolCalls = chunk.calls;
         else if (chunk.type === 'finish') finish = chunk.reason;
       }
+      clearTimeout(timer);
       pool.reportSuccess(model.provider, key);
-      yield { type: 'end', text, toolCalls, finish };
+      const totalMs = Date.now() - t0;
+      console.log(`[trillion] turn model=${model.id} effort=${req.effort ?? 'default'} tools=${req.tools?.length ?? 0} ttft=${ttft || totalMs}ms total=${totalMs}ms`);
+      yield { type: 'end', text, toolCalls, finish, timing: { ttftMs: ttft || totalMs, totalMs, model: model.id } };
       return;
     } catch (err) {
+      clearTimeout(timer);
+      if (stall.signal.aborted && !req.signal?.aborted && !started) {
+        // Slow, not broken: don't punish the key, just move on.
+        console.error(`[trillion] provider stalled provider=${model.provider} model=${model.id} after ${Date.now() - t0}ms; trying next`);
+        attempts.push({ provider: model.provider, model: model.id, message: 'no response in time' });
+        continue;
+      }
       const pe = err instanceof ProviderError ? err : undefined;
       pool.reportFailure(model.provider, key, pe?.retryable ?? true, pe?.status);
       // Server-side log only: provider, model, HTTP status and a truncated message.

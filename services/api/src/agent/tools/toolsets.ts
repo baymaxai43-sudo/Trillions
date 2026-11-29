@@ -1,0 +1,59 @@
+import type { ToolDef } from './types';
+
+/**
+ * Tool groups. Each model turn only carries the core tools plus the groups the request needs,
+ * instead of every tool (fewer input tokens, faster first token, better tool choice).
+ * The model can load more groups itself with find_tools.
+ */
+export type Toolset = 'core' | 'github' | 'vercel' | 'render' | 'supabase' | 'netlify' | 'google' | 'web' | 'schedule' | 'files';
+
+export const TOOLSETS: Exclude<Toolset, 'core'>[] = ['github', 'vercel', 'render', 'supabase', 'netlify', 'google', 'web', 'schedule', 'files'];
+
+export const TOOLSET_INFO: Record<Exclude<Toolset, 'core'>, string> = {
+  github: 'GitHub: repos, files, branches, commits, pull requests, issues, Actions/CI',
+  vercel: 'Vercel: projects, deployments, build logs, redeploys',
+  render: 'Render: services, deploys, logs, restarts',
+  supabase: 'Supabase: projects, SQL, tables, edge functions',
+  netlify: 'Netlify: sites, deploys, builds',
+  google: 'Gmail',
+  web: 'Web: search the internet, read web pages',
+  schedule: 'Schedules: create, list or cancel scheduled tasks and reminders',
+  files: 'Files: create downloadable files, publish a website, run code',
+};
+
+const CORE = new Set(['get_time', 'remember', 'recall', 'forget', 'show_summary', 'react_to_message', 'request_connection', 'spawn_subtask']);
+const SCHEDULE = new Set(['schedule_task', 'list_scheduled_tasks', 'cancel_scheduled_task']);
+const WEB = new Set(['web_search', 'web_extract', 'fetch_url']);
+const FILES = new Set(['create_file', 'publish_website', 'run_code']);
+
+export function toolsetOf(t: ToolDef): Toolset {
+  if (t.provider) return t.provider as Toolset;
+  if (CORE.has(t.name)) return 'core';
+  if (SCHEDULE.has(t.name)) return 'schedule';
+  if (WEB.has(t.name)) return 'web';
+  if (FILES.has(t.name)) return 'files';
+  return 'core';
+}
+
+const RULES: [Exclude<Toolset, 'core'>, RegExp][] = [
+  ['github', /\b(github|git|repos?|repositor(y|ies)|pull requests?|prs?|branch(es)?|commits?|push(ed|ing)?|merge[ds]?|issues?|readme|codebase|source code|ci|workflows?|actions run)\b/i],
+  ['vercel', /\b(vercel|deploy(s|ed|ing|ment|ments)?|redeploy|domains?|preview url|landing page)\b/i],
+  ['render', /\b(render|onrender|restart|service logs?)\b/i],
+  ['supabase', /\b(supabase|database|db|sql|tables?|migrations?|postgres|rls|edge functions?)\b/i],
+  ['netlify', /\bnetlify\b/i],
+  ['google', /\b(gmail|e-?mails?|inbox)\b/i],
+  ['web', /(https?:\/\/|www\.)|\b(search|google it|look (it )?up|latest|newest|news|today'?s?|current(ly)?|right now|this (week|month|year)|price|cost of|weather|release[sd]?|version|docs? for|documentation|who is|who won|score)\b/i],
+  ['schedule', /\b(remind( me)?|reminders?|schedul(e|ed|es|ing)|every (day|morning|night|week|hour|\d+)|daily|weekly|tomorrow at|cron|recurring)\b/i],
+  ['files', /\b(files?|documents?|pdf|csv|spreadsheet|html|web ?page|website|landing page|publish|run (this |the )?code|python script|js script)\b/i],
+];
+
+/** Groups a request needs, from its text (the newest message plus a little recent context). */
+export function pickToolsets(text: string): Set<Toolset> {
+  const out = new Set<Toolset>(['core']);
+  for (const [set, re] of RULES) if (re.test(text)) out.add(set);
+  return out;
+}
+
+/** Words that mean real multi-step work: worth more thinking and a visible plan. */
+export const TASK_HINT =
+  /\b(build|fix|implement|refactor|create|set ?up|migrate|debug|investigate|deploy|rewrite|write (a|the|some)|make (me )?(a|an|the)|add (a|an|the)|update (the|my)|upgrade|review (my|the)|audit|compare|research|plan)\b/i;

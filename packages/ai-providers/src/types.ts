@@ -77,7 +77,11 @@ export interface ToolGenerateInput {
   maxTokens?: number;
   json?: boolean;
   signal?: AbortSignal;
+  /** How hard a reasoning model should think. Lower is faster to the first word. */
+  effort?: Effort;
 }
+
+export type Effort = 'minimal' | 'low' | 'medium' | 'high';
 
 export type ToolStreamChunk =
   | StreamChunk

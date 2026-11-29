@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { randomBytes } from 'crypto';
 import { reactionMarker, stripReactionMarkers } from '@trillion/shared';
 import type { AgentEvent, PlanStep, PlanStepStatus, RunStatus } from '@trillion/shared';
-import { AgentMessage, ContentPart, KeyPool, routeToolTurn, ToolSpec } from '@trillion/ai-providers';
+import { AgentMessage, ContentPart, Effort, KeyPool, routeToolTurn, ToolSpec } from '@trillion/ai-providers';
 import { ConnectionsService } from '../connect/connections.service';
 import { CONNECTORS, ConnectorId } from '../connect/providers';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -12,7 +12,7 @@ import { redact, redactArgs, redactSecrets } from './secrets';
 import { ToolCallTextFilter } from './stream-filter';
 import { searchMemories } from './tools/builtin';
 import { urlKey } from './tools/net';
-import { cap, isPrivateTool, RunSecurity, ToolContext, ToolDef, ToolResult, toolsFor } from './tools';
+import { cap, isPrivateTool, pickToolsets, RunSecurity, TASK_HINT, ToolContext, ToolDef, ToolResult, Toolset, toolsetOf, TOOLSET_INFO, TOOLSETS, toolsFor } from './tools';
 
 export interface StartInput {
   userId: string;
@@ -39,19 +39,28 @@ interface LoopOpts {
   images?: { mime: string; data: string }[];
   /** Set by the router at depth 0: chat (no tools, no plan), tools (tools, no plan) or task (plan + tools). */
   mode?: Mode;
+  /** Tool groups this run carries (core plus what the request needs, plus what find_tools loaded). */
+  toolsets?: Set<Toolset>;
 }
 
 type Mode = 'chat' | 'tools' | 'task';
 
 /** Tools a plain chat turn may still use: tapbacks, memory, the time, and summary cards. */
 const CHAT_TOOLS = new Set(['react_to_message', 'remember', 'recall', 'get_time', 'show_summary']);
-const NEED_TOOLS = 'use_tools';
-const NEED_TOOLS_SPEC: ToolSpec = {
+const FIND_TOOLS = 'find_tools';
+const FIND_TOOLS_SPEC: ToolSpec = {
   type: 'function',
   function: {
-    name: NEED_TOOLS,
-    description: 'Only if answering really needs live data, the user\'s accounts/repos/files, a web search, or an action: unlocks the full tool set. Never for chat.',
-    parameters: { type: 'object', properties: { why: { type: 'string' } }, required: ['why'] },
+    name: FIND_TOOLS,
+    description:
+      'Load more tool groups when the request needs tools you do not have yet. Groups: ' +
+      TOOLSETS.map((t) => `${t} (${TOOLSET_INFO[t]})`).join('; ') +
+      '. Only call this when you really need one; never for plain conversation.',
+    parameters: {
+      type: 'object',
+      properties: { toolsets: { type: 'array', items: { type: 'string', enum: [...TOOLSETS] } } },
+      required: ['toolsets'],
+    },
   },
 };
 /** Words that mean the user wants something done: never short-circuit those as small talk. */
@@ -99,6 +108,8 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
   private connVersion = new Map<string, number>();
   private offConnections?: () => void;
   private stepSeq = new Map<string, number>();
+  /** Memories for the system prompt, read once per run instead of on every rebuild. */
+  private memCache = new Map<string, [{ id: string; content: string }[], { id: string; content: string }[]]>();
   private usage = new Map<string, { in: number; out: number; model?: string; provider?: string }>();
 
   constructor(
@@ -283,52 +294,30 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     this.security.delete(runId);
     this.stepSeq.delete(runId);
     this.usage.delete(runId);
+    this.memCache.delete(runId);
   }
 
   // ---- Planner --------------------------------------------------------------------
 
-  /**
-   * Decide how much machinery a message needs, in one cheap call:
-   * chat = just talk; tools = one or two lookups/actions; task = multi-step work with a visible plan.
-   */
-  private async route(o: LoopOpts, toolNames: string[], conversationId: string): Promise<{ mode: Mode; steps: string[] }> {
+  /** chat = just talk; tools = lookups or a few actions; task = multi-step work (more thinking, a visible plan). */
+  private pickMode(o: LoopOpts): Mode {
     const goal = o.goal.trim();
     const scheduled = this.security.get(o.runId)?.scheduled;
-    if (!scheduled && goal.length <= 60 && !/https?:\/\//.test(goal) && SMALL_TALK.test(goal) && !ACTION_WORDS.test(goal)) return { mode: 'chat', steps: [] };
-    const messages: AgentMessage[] = [
-      {
-        role: 'system',
-        content:
-          'You are the router of an AI agent. Classify the LAST user message, using the recent chat for context. Reply with JSON only: ' +
-          '{"mode": "chat" | "tools" | "task", "steps": [...]}.\n' +
-          '- chat: greetings, thanks, small talk, feedback, opinions, introductions, explanations or advice answerable from general knowledge. No tools needed.\n' +
-          '- tools: needs live or private info or a single action: look something up on the web, read a repo/file, check a deploy or CI status, save or recall a memory, schedule something, open one PR.\n' +
-          '- task: multi-step work: build or fix code across files, deploy, set something up end to end, research and compare, anything with 3+ actions.\n' +
-          'When unsure between chat and tools, pick chat. steps: only for task, 2-6 short concrete imperative steps; otherwise []. ' +
-          `Available tools: ${toolNames.join(', ')}.`,
-      },
-      ...o.history.slice(-4),
-      { role: 'user', content: o.images?.length ? `${o.goal}\n(The user attached ${o.images.length} photo(s).)` : o.goal },
-    ];
-    let text = '';
-    for await (const ev of routeToolTurn({ model: o.model, messages, json: true, maxTokens: 400, signal: o.signal }, this.pool)) {
-      if (ev.type === 'meta' && o.depth === 0) {
-        this.emit(o.runId, { type: 'meta', runId: o.runId, conversationId, model: ev.model, provider: ev.provider });
-        this.track(o.runId, { model: ev.model, provider: ev.provider });
-      }
-      if (ev.type === 'usage') this.track(o.runId, ev);
-      if (ev.type === 'end') text = ev.text;
-      if (ev.type === 'error') throw new Error(ev.message);
-    }
-    try {
-      const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
-      const steps: string[] = Array.isArray(json.steps) ? json.steps.map((x: unknown) => String(x).slice(0, 140)).slice(0, 6) : [];
-      const mode: Mode = json.mode === 'chat' || json.mode === 'task' ? json.mode : 'tools';
-      // A "task" with fewer than 2 steps is really a tools turn.
-      return mode === 'task' && steps.length < 2 ? { mode: 'tools', steps: [] } : { mode, steps };
-    } catch {
-      return { mode: 'tools', steps: [] };
-    }
+    if (!scheduled && !o.images?.length && goal.length <= 60 && !/https?:\/\//.test(goal) && SMALL_TALK.test(goal) && !ACTION_WORDS.test(goal)) return 'chat';
+    if (scheduled || (TASK_HINT.test(goal) && goal.length > 12)) return 'task';
+    return 'tools';
+  }
+
+  /** Tool groups from the newest message plus a little recent context ("do it", "same for vercel"). */
+  private toolsetsFor(o: LoopOpts): Set<Toolset> {
+    const recent = o.history
+      .slice(-2)
+      .map((m) => (typeof m.content === 'string' ? m.content.slice(0, 600) : ''))
+      .join('\n');
+    const sets = pickToolsets(`${o.goal}\n${recent}`);
+    // Scheduled runs have nobody to ask: give them everything they might need.
+    if (this.security.get(o.runId)?.scheduled) for (const t of TOOLSETS) sets.add(t);
+    return sets;
   }
 
   private track(runId: string, x: { model?: string; provider?: string; inputTokens?: number; outputTokens?: number }) {
@@ -342,10 +331,12 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
 
   private async systemPrompt(o: LoopOpts): Promise<string> {
     const now = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', dateStyle: 'full', timeStyle: 'short' }).format(new Date());
-    const [relevant, recent] = await Promise.all([
+    const cached = this.memCache.get(o.runId);
+    const [relevant, recent] = cached ?? await Promise.all([
       searchMemories(this.db, o.userId, o.goal, 5).catch(() => []),
       this.db.from('memories').select('id, content').eq('owner_id', o.userId).eq('confirmed', true).order('created_at', { ascending: false }).limit(5).then((r) => r.data ?? [], () => []),
     ]);
+    if (!cached) this.memCache.set(o.runId, [relevant, recent]);
     const mem = [...new Map([...relevant, ...recent].map((m) => [m.id, m.content])).values()].slice(0, 8);
     const missing = CONNECTORS.filter((c) => !o.connected.includes(c));
     const plan = this.plans.get(o.runId);
@@ -361,7 +352,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
         : '',
       o.depth === 0 ? 'Earlier messages marked "📷 … attached" had photos you can no longer see. If the user asks about one of those, ask them to send it again.' : '',
       o.depth === 0 && o.mode === 'chat'
-        ? 'This message is conversation: reply directly and naturally, like a friend who knows tech. Do not plan, do not narrate steps, do not use tools beyond a reaction or saving a memory. Only if the answer truly needs live data, the user\'s accounts, or an action, call use_tools first.'
+        ? 'This message is conversation: reply directly and naturally, like a friend who knows tech. Do not plan, do not narrate steps, do not use tools beyond a reaction or saving a memory. Only if the answer truly needs live data, the user\'s accounts, or an action, call find_tools first.'
         : 'Match effort to the message: answer simple questions directly, and use tools only when you need live data, the user\'s accounts/files, or to take an action. For real tasks, work step by step. When the request is clear, act instead of asking. Never invent tool results; if something fails, say so or try another way.',
       [
         'Engineering standards:',
@@ -385,6 +376,12 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       ].join('\n'),
       `Connected accounts: ${o.connected.join(', ') || 'none'}. Not connected: ${missing.join(', ') || 'none'}. If a task needs one that is not connected, or the user asks to connect one, call request_connection with that provider. Gmail/Google is not available.`,
       mem.length ? `What you remember about the user:\n${mem.map((m) => `- ${m}`).join('\n')}` : 'No saved memories yet. Use remember for durable preferences the user states.',
+      o.depth === 0 && o.mode !== 'chat' && !plan?.length
+        ? 'For multi-step work (3 or more actions), first call replan with 2-6 short, concrete steps, then mark them with update_plan_step as you go. For a quick lookup or a single action, skip the plan and just do it.'
+        : '',
+      o.depth === 0 && o.mode !== 'chat'
+        ? `You only have the tools this request seemed to need. If you need another group (${TOOLSETS.join(', ')}), call find_tools first.`
+        : '',
       plan?.length
         ? `Your plan (update with update_plan_step as you go; call replan if it stops fitting):\n${plan.map((s, i) => `${i}. [${s.status}] ${s.title}`).join('\n')}`
         : '',
@@ -419,7 +416,8 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
   // ---- The loop ----------------------------------------------------------------------
 
   private buildTools(o: LoopOpts) {
-    const tools = toolsFor(o.connected, o.depth);
+    const sets = o.toolsets;
+    const tools = toolsFor(o.connected, o.depth).filter((t) => !sets || sets.has(toolsetOf(t)));
     const byName = new Map<string, ToolDef>(tools.map((t) => [t.name, t]));
     const specs: ToolSpec[] = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
     return { tools, byName, specs };
@@ -429,31 +427,20 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     let { tools, byName, specs } = this.buildTools(o);
     let seenConn = this.connVersion.get(o.userId) ?? 0;
 
-    if (o.usePlan && o.depth === 0) {
-      try {
-        this.progress(o, 'Thinking');
-        const routed = await this.route(o, tools.map((t) => t.name), conversationId);
-        o.mode = routed.mode;
-        const steps = routed.mode === 'task' ? routed.steps : [];
-        if (steps.length) {
-          const plan: PlanStep[] = steps.map((title) => ({ title, status: 'pending' }));
-          this.plans.set(o.runId, plan);
-          this.emit(o.runId, { type: 'plan', steps: plan });
-          await this.saveStep(o.runId, o.userId, { kind: 'plan', data: plan });
-          await this.db.from('agent_runs').update({ plan }).eq('id', o.runId);
-        }
-      } catch (err) {
-        return { ok: false, text: (err as Error).message };
-      }
-    }
-    // Chat turns see only light tools plus an escape hatch; plan tools only exist when there is a plan.
+    // Pick the mode and the tool groups with rules: no extra model call before the answer.
+    this.progress(o, 'Thinking');
+    if (o.depth === 0) o.mode = this.pickMode(o);
+    // Chat sees only core tools; everything else sees core + the groups the request names.
     let chatOnly = o.depth === 0 && o.mode === 'chat';
-    const withPlanTools = () =>
-      chatOnly
-        ? [...specs.filter((t) => CHAT_TOOLS.has(t.function.name)), NEED_TOOLS_SPEC]
-        : o.depth === 0 && this.plans.has(o.runId)
-          ? [...specs, ...PLAN_TOOLS]
-          : specs;
+    if (!o.toolsets) o.toolsets = chatOnly ? new Set<Toolset>(['core']) : this.toolsetsFor(o);
+    else if (o.depth > 0) o.toolsets = new Set([...o.toolsets, ...pickToolsets(o.goal)]);
+    ({ tools, byName, specs } = this.buildTools(o));
+    const effort = (): Effort => (chatOnly ? 'minimal' : o.mode === 'task' ? 'medium' : 'low');
+    const withPlanTools = () => {
+      const base = chatOnly ? specs.filter((t) => CHAT_TOOLS.has(t.function.name)) : specs;
+      const more = o.toolsets && o.toolsets.size <= TOOLSETS.length ? [FIND_TOOLS_SPEC] : [];
+      return o.depth === 0 && !chatOnly ? [...base, ...more, ...PLAN_TOOLS] : [...base, ...more];
+    };
 
     const userTurn: string | ContentPart[] = o.images?.length
       ? [
@@ -490,7 +477,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
         turnText += t;
         if (o.depth === 0) this.emit(o.runId, { type: 'delta', text: t });
       };
-      for await (const ev of routeToolTurn({ model: o.model, messages, tools: withPlanTools(), signal: o.signal }, this.pool)) {
+      for await (const ev of routeToolTurn({ model: o.model, messages, tools: withPlanTools(), signal: o.signal, effort: effort(), firstChunkTimeoutMs: o.images?.length ? 30_000 : 20_000 }, this.pool)) {
         if (ev.type === 'meta') this.track(o.runId, { model: ev.model, provider: ev.provider });
         else if (ev.type === 'delta') show(filter.push(ev.text));
         else if (ev.type === 'usage') this.track(o.runId, ev);
@@ -515,6 +502,29 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       messages.push({ role: 'assistant', content: turnText || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' }, ...(c.extra ? { extra_content: c.extra } : {}) })) });
       if (turnText && o.depth === 0) this.emit(o.runId, { type: 'delta', text: '\n\n' });
 
+      // Independent read-only calls in one turn run at the same time; anything that needs
+      // approval, changes the plan or loads tools still runs in order below.
+      const early = new Map<string, Promise<ToolResult>>();
+      if (calls.length > 1) {
+        for (const c of calls) {
+          const t = byName.get(c.name);
+          if (!t || t.confirm || t.name === 'react_to_message' || t.syncScope) continue;
+          let a: Record<string, unknown>;
+          try {
+            a = c.arguments ? JSON.parse(c.arguments) : {};
+          } catch {
+            continue;
+          }
+          let gated: string | false = false;
+          try {
+            gated = t.needsConfirm?.(a, this.sec(o.runId)) ?? false;
+          } catch {
+            gated = 'x';
+          }
+          if (!gated) early.set(c.id, this.invoke(o, t, c.id, a));
+        }
+      }
+
       for (const call of calls) {
         let args: Record<string, unknown> = {};
         let badArgs = false;
@@ -524,11 +534,23 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
           badArgs = true;
         }
 
-        if (call.name === NEED_TOOLS) {
-          chatOnly = false;
-          o.mode = 'tools';
+        if (call.name === FIND_TOOLS) {
+          const want = (Array.isArray(args.toolsets) ? args.toolsets : []).map(String).filter((t: string) => (TOOLSETS as string[]).includes(t)) as Toolset[];
+          if (chatOnly) {
+            chatOnly = false;
+            o.mode = 'tools';
+          }
+          for (const t of want.length ? want : TOOLSETS) o.toolsets!.add(t);
+          ({ tools, byName, specs } = this.buildTools(o));
           messages[0] = { role: 'system', content: await this.systemPrompt(o) };
-          messages.push({ role: 'tool', tool_call_id: call.id, content: 'Full tool set unlocked. Use only the tools you need, then answer.' });
+          const names = tools.filter((t) => want.includes(toolsetOf(t) as any)).map((t) => t.name);
+          messages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: names.length
+              ? `Loaded: ${names.join(', ')}. Use only what you need, then answer.`
+              : `No tools in ${want.join(', ') || 'those groups'} are available. If it needs an account, call request_connection.`,
+          });
           continue;
         }
         if (call.name === 'update_plan_step' || call.name === 'replan') {
@@ -538,7 +560,16 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
 
         const shownArgs = redactArgs(args);
         this.emit(o.runId, { type: 'tool_call', id: call.id, name: call.name, args: shownArgs, depth: o.depth });
-        const tool = byName.get(call.name);
+        let tool = byName.get(call.name);
+        if (!tool) {
+          // Connected but not loaded this turn (the model guessed right): load its group and run it.
+          const known = toolsFor(o.connected, o.depth).find((t) => t.name === call.name);
+          if (known) {
+            o.toolsets?.add(toolsetOf(known));
+            ({ tools, byName, specs } = this.buildTools(o));
+            tool = known;
+          }
+        }
         this.progress(o, this.toolProgress(tool, call.name, args));
         let result: ToolResult;
         if (badArgs) result = { ok: false, summary: 'Arguments were not valid JSON' };
@@ -549,7 +580,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
             : { ok: false, summary: `Unknown tool ${call.name}` };
         } else if (tool.name === 'react_to_message' && reaction) {
           result = { ok: false, summary: 'Already reacted', content: 'You already reacted to this message. Just reply.' };
-        } else result = await this.invoke(o, tool, call.id, args);
+        } else result = await (early.get(call.id) ?? this.invoke(o, tool, call.id, args));
 
         if (result.ok && result.reaction && o.depth === 0 && !reaction) {
           reaction = reactionMarker(result.reaction);
@@ -584,7 +615,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       tail += t;
       if (o.depth === 0) this.emit(o.runId, { type: 'delta', text: t });
     };
-    for await (const ev of routeToolTurn({ model: o.model, messages, toolChoice: 'none', tools: withPlanTools(), signal: o.signal }, this.pool)) {
+    for await (const ev of routeToolTurn({ model: o.model, messages, toolChoice: 'none', tools: withPlanTools(), signal: o.signal, effort: 'low' }, this.pool)) {
       if (ev.type === 'delta') show(filter.push(ev.text));
       if (ev.type === 'usage') this.track(o.runId, ev);
     }
