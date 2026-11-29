@@ -13,7 +13,7 @@ export function ReactionBadge({ emoji, animate }: { emoji: string; animate?: boo
   return (
     <Animated.View style={[s.badge, { opacity: v, transform: [{ scale }] }]} accessibilityLabel={`TRILLION reacted ${emoji}`}>
       {Platform.OS === 'ios' && <BlurView intensity={40} tint="light" style={StyleSheet.absoluteFill} />}
-      <Text style={s.emoji}>{emoji}</Text>
+      <Text style={s.emoji} allowFontScaling={false}>{emoji}</Text>
     </Animated.View>
   );
 }
@@ -21,11 +21,11 @@ export function ReactionBadge({ emoji, animate }: { emoji: string; animate?: boo
 const s = StyleSheet.create({
   badge: {
     position: 'absolute',
-    left: -10,
-    bottom: -12,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    left: -6,
+    bottom: -9,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -33,10 +33,11 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth * 2,
     borderColor: 'rgba(255,255,255,0.95)',
     shadowColor: '#1B2A44',
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
   },
-  emoji: { fontSize: 15, lineHeight: 19, textAlign: 'center' },
+  // includeFontPadding off so Android centres the glyph instead of pushing it down.
+  emoji: { fontSize: 11, lineHeight: 14, textAlign: 'center', includeFontPadding: false, textAlignVertical: 'center' },
 });

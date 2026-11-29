@@ -128,7 +128,7 @@ function AssistantMessage({ content }: { content: string }) {
 
 const s = StyleSheet.create({
   userRow: { flexDirection: 'row', justifyContent: 'flex-end', marginVertical: space(0.75), paddingLeft: '18%' },
-  userRowReacted: { marginBottom: space(2) },
+  userRowReacted: { marginBottom: space(1.25) },
   userBubble: {
     flexShrink: 1,
     maxWidth: '100%',
