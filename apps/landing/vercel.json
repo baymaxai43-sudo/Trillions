@@ -1,1 +1,10 @@
-{"cleanUrls":true}
+{
+  "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/download",
+      "destination": "https://expo.dev/artifacts/eas/EigAbTtxJZLVYSdwp7N7Ff-cY9VabxlPleN8HNz2edI.apk",
+      "permanent": false
+    }
+  ]
+}
