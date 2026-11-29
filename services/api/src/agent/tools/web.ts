@@ -75,30 +75,66 @@ export const fetchUrl: ToolDef = {
   },
 };
 
+const tavilyKey = () => process.env.TAVILY_API_KEY?.trim() || '';
+
+async function tavily(path: 'search' | 'extract', body: Record<string, unknown>, signal: AbortSignal): Promise<any> {
+  const res = await fetch(`https://api.tavily.com/${path}`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tavilyKey()}` },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const hint = res.status === 401 ? ' (check TAVILY_API_KEY)' : res.status === 429 || res.status === 432 || res.status === 433 ? ' (Tavily limit reached)' : '';
+    throw new Error(`Tavily ${path} failed (${res.status})${hint}`);
+  }
+  return res.json();
+}
+
 export const webSearch: ToolDef = {
   name: 'web_search',
   progress: (a) => `Searching for “${a.query}”`,
-  description: 'Search the web for current information. Returns titles, URLs and snippets; follow up with fetch_url to read a page.',
-  parameters: obj({ query: str('Search query'), max_results: int('1-8, default 5') }, ['query']),
+  description:
+    'Search the web for current information (news, docs, prices, releases, anything after your training). Returns a short answer plus titles, URLs and snippets. ' +
+    'Use topic "news" for recent events and time_range to keep results fresh. Read full pages with web_extract (or fetch_url).',
+  parameters: obj(
+    {
+      query: str('Search query, specific and keyword-rich'),
+      max_results: int('1-8, default 5'),
+      topic: { type: 'string', enum: ['general', 'news', 'finance'], description: 'Default general' },
+      time_range: { type: 'string', enum: ['day', 'week', 'month', 'year'], description: 'Only results from this period (optional)' },
+      deep: { type: 'boolean', description: 'Advanced search depth: better relevance, costs 2 credits. Default false' },
+    },
+    ['query'],
+  ),
   private: false,
-  enabled: () => !!(process.env.TAVILY_API_KEY || process.env.BRAVE_API_KEY),
+  enabled: () => !!(tavilyKey() || process.env.BRAVE_API_KEY),
   async run(args, ctx) {
     const n = Math.min(Math.max(Number(args.max_results) || 5, 1), 8);
-    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]);
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
     ctx.security.usedWeb = true;
-    let results: { title: string; url: string; snippet: string }[] = [];
-    if (process.env.TAVILY_API_KEY) {
-      const res = await fetch('https://api.tavily.com/search', {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.TAVILY_API_KEY}` },
-        body: JSON.stringify({ query: args.query, max_results: n, search_depth: 'basic' }),
-      });
-      if (!res.ok) return { ok: false, summary: `Search failed (${res.status})` };
-      const b = (await res.json()) as any;
-      results = (b.results ?? []).map((r: any) => ({ title: r.title, url: r.url, snippet: r.content }));
+    let results: { title: string; url: string; snippet: string; date?: string }[] = [];
+    let answer = '';
+    if (tavilyKey()) {
+      const topic = ['general', 'news', 'finance'].includes(String(args.topic)) ? String(args.topic) : 'general';
+      const body: Record<string, unknown> = {
+        query: String(args.query ?? '').slice(0, 400),
+        max_results: n,
+        topic,
+        search_depth: args.deep ? 'advanced' : 'basic',
+        include_answer: 'basic',
+      };
+      if (['day', 'week', 'month', 'year'].includes(String(args.time_range))) body.time_range = String(args.time_range);
+      let b: any;
+      try {
+        b = await tavily('search', body, signal);
+      } catch (err) {
+        return { ok: false, summary: (err as Error).message };
+      }
+      answer = typeof b.answer === 'string' ? b.answer : '';
+      results = (b.results ?? []).map((r: any) => ({ title: r.title, url: r.url, snippet: r.content, date: r.published_date }));
     } else {
-      const res = await fetch(`https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: args.query, count: String(n) })}`, {
+      const res = await fetch(`https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: String(args.query), count: String(n) })}`, {
         signal,
         headers: { Accept: 'application/json', 'X-Subscription-Token': process.env.BRAVE_API_KEY! },
       });
@@ -110,10 +146,58 @@ export const webSearch: ToolDef = {
       const k = urlKey(r.url);
       if (k) ctx.security.knownUrls.add(k);
     }
+    const list = results.map((r, i) => `${i + 1}. ${r.title}${r.date ? ` (${r.date})` : ''}\n${r.url}\n${(r.snippet ?? '').replace(/<[^>]+>/g, '')}`).join('\n\n');
     return {
       ok: true,
       summary: `${results.length} results for “${String(args.query).slice(0, 80)}”`,
-      content: cap(results.map((r, i) => `${i + 1}. ${r.title}\n${r.url}\n${(r.snippet ?? '').replace(/<[^>]+>/g, '')}`).join('\n\n')),
+      content: cap(`${answer ? `Quick answer (verify against the sources): ${answer}\n\n` : ''}${list}`),
     };
+  },
+};
+
+export const webExtract: ToolDef = {
+  name: 'web_extract',
+  progress: (a) => `Reading ${Array.isArray(a.urls) && a.urls.length > 1 ? `${a.urls.length} pages` : hostOf(Array.isArray(a.urls) ? a.urls[0] : a.urls)}`,
+  description:
+    'Read 1-5 web pages as clean Markdown (works on JavaScript-heavy sites where fetch_url fails). Give a query to get only the most relevant parts of long pages.',
+  parameters: obj(
+    {
+      urls: { type: 'array', items: { type: 'string' }, description: '1-5 absolute http(s) URLs' },
+      query: str('What you are looking for on the pages (optional; returns the most relevant chunks)'),
+    },
+    ['urls'],
+  ),
+  private: false,
+  enabled: () => !!tavilyKey(),
+  // Same exfiltration guard as fetch_url: after private data was read, only URLs from search results or the user.
+  needsConfirm: (a, sec) => {
+    const urls = (Array.isArray(a.urls) ? a.urls : [a.urls]).map(String);
+    return sec.touchedPrivate && urls.some((u: string) => !isKnown(u, sec.knownUrls)) ? 'This run has read private data, and a URL did not come from a search result.' : false;
+  },
+  describe: (a) => `Read ${(Array.isArray(a.urls) ? a.urls : [a.urls]).map(String).join(', ').slice(0, 200)}`,
+  async run(args, ctx) {
+    const urls = (Array.isArray(args.urls) ? args.urls : [args.urls])
+      .map((u: unknown) => String(u ?? '').trim())
+      .filter((u: string) => /^https?:\/\//i.test(u))
+      .slice(0, 5);
+    if (!urls.length) return { ok: false, summary: 'No valid http(s) URLs' };
+    ctx.security.usedWeb = true;
+    const body: Record<string, unknown> = { urls, format: 'markdown', extract_depth: 'basic' };
+    const query = String(args.query ?? '').trim();
+    if (query) Object.assign(body, { query: query.slice(0, 300), chunks_per_source: 3 });
+    let b: any;
+    try {
+      b = await tavily('extract', body, AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]));
+    } catch (err) {
+      return { ok: false, summary: (err as Error).message };
+    }
+    const ok: any[] = b.results ?? [];
+    const failed: any[] = b.failed_results ?? [];
+    const per = Math.floor(18_000 / Math.max(ok.length, 1));
+    const content = [
+      ...ok.map((r) => `URL: ${r.url}\n\n${String(r.raw_content ?? '').slice(0, per)}`),
+      ...failed.map((f) => `URL: ${f.url}\nFailed: ${f.error ?? 'could not read'}`),
+    ].join('\n\n---\n\n');
+    return { ok: ok.length > 0, summary: `Read ${ok.length} of ${urls.length} page${urls.length === 1 ? '' : 's'}`, content: cap(content, 20_000) };
   },
 };

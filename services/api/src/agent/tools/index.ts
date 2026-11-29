@@ -9,10 +9,10 @@ import { renderTools } from './render';
 import { supabaseTools } from './supabase';
 import { ToolDef } from './types';
 import { vercelTools } from './vercel';
-import { fetchUrl, webSearch } from './web';
+import { fetchUrl, webExtract, webSearch } from './web';
 
 export const ALL_TOOLS: ToolDef[] = [
-  getTime, remember, recall, forget, fetchUrl, webSearch, createFile, publishWebsite, spawnSubtask,
+  getTime, remember, recall, forget, fetchUrl, webSearch, webExtract, createFile, publishWebsite, spawnSubtask,
   scheduleTask, listScheduledTasks, cancelScheduledTask, runCode, requestConnection, showSummary, reactToMessage,
   ...githubTools, ...vercelTools, ...renderTools, ...supabaseTools, ...netlifyTools, ...googleTools,
 ];
