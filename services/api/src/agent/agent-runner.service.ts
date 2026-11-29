@@ -386,6 +386,8 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
             '- Anything longer (reports, plans, reviews, explanations with sections, changelogs, long code walkthroughs, tables) goes into ONE call to show_summary({title, markdown}). The user taps the card to read it full screen. The summary markdown follows the same rules (headings, lists, fenced code with language tags).',
             '- After show_summary, your reply only says in a sentence or two what the summary holds and the key takeaway. Never paste the summary content into the reply too.',
             '- Link PRs, commits and deployments you created.',
+            '- Web results (web_search, web_extract, fetch_url) are raw material, not the reply: rewrite them in your own words, keep only what answers the question, cut the rest, and add at most 1-3 source links. Never paste snippets or a list of search results.',
+            '- Search the web only when the answer needs fresh or specific facts you do not reliably know. Do not search for chat, opinions, general explanations or code you can already write.',
           ].join('\n')
         : 'Reply format: concise GitHub-flavored Markdown. Code in fenced blocks with a language tag. Never write raw JSON or tool-call syntax.',
       o.depth === 0

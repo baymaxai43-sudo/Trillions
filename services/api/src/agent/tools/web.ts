@@ -75,6 +75,11 @@ export const fetchUrl: ToolDef = {
   },
 };
 
+/** Reminder that rides with every web result: the model writes its own answer, it never dumps the results. */
+const USE_NOTE =
+  '(For you, not the user: answer in your own words from these results. Keep only what answers the question, drop ads, boilerplate and repeats, ' +
+  'never paste raw snippets, lists of results or long quotes, and mention at most 1-3 source links that matter.)';
+
 const tavilyKey = () => process.env.TAVILY_API_KEY?.trim() || '';
 
 async function tavily(path: 'search' | 'extract', body: Record<string, unknown>, signal: AbortSignal): Promise<any> {
@@ -95,7 +100,8 @@ export const webSearch: ToolDef = {
   name: 'web_search',
   progress: (a) => `Searching for “${a.query}”`,
   description:
-    'Search the web for current information (news, docs, prices, releases, anything after your training). Returns a short answer plus titles, URLs and snippets. ' +
+    'Search the web ONLY when the answer depends on fresh or specific facts you do not reliably know (news, latest versions, prices, docs for a new API, a named person or company). ' +
+    'Never for greetings, chat, opinions, explanations or code you can already write. One good search beats several. Returns a short answer plus titles, URLs and snippets. ' +
     'Use topic "news" for recent events and time_range to keep results fresh. Read full pages with web_extract (or fetch_url).',
   parameters: obj(
     {
@@ -150,7 +156,7 @@ export const webSearch: ToolDef = {
     return {
       ok: true,
       summary: `${results.length} results for “${String(args.query).slice(0, 80)}”`,
-      content: cap(`${answer ? `Quick answer (verify against the sources): ${answer}\n\n` : ''}${list}`),
+      content: cap(`${USE_NOTE}\n\n${answer ? `Quick answer (verify against the sources): ${answer}\n\n` : ''}${list}`),
     };
   },
 };
@@ -195,6 +201,7 @@ export const webExtract: ToolDef = {
     const failed: any[] = b.failed_results ?? [];
     const per = Math.floor(18_000 / Math.max(ok.length, 1));
     const content = [
+      USE_NOTE,
       ...ok.map((r) => `URL: ${r.url}\n\n${String(r.raw_content ?? '').slice(0, per)}`),
       ...failed.map((f) => `URL: ${f.url}\nFailed: ${f.error ?? 'could not read'}`),
     ].join('\n\n---\n\n');
