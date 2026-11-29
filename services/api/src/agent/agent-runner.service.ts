@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { randomBytes } from 'crypto';
 import { reactionMarker, stripReactionMarkers } from '@trillion/shared';
 import type { AgentEvent, PlanStep, PlanStepStatus, RunStatus } from '@trillion/shared';
-import { AgentMessage, KeyPool, routeToolTurn, ToolSpec } from '@trillion/ai-providers';
+import { AgentMessage, ContentPart, KeyPool, routeToolTurn, ToolSpec } from '@trillion/ai-providers';
 import { ConnectionsService } from '../connect/connections.service';
 import { CONNECTORS, ConnectorId } from '../connect/providers';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -20,6 +20,7 @@ export interface StartInput {
   model?: string;
   maxSteps?: number;
   scheduledTaskId?: string;
+  images?: { mime: string; data: string }[];
 }
 
 interface LoopOpts {
@@ -33,6 +34,8 @@ interface LoopOpts {
   signal: AbortSignal;
   connected: ConnectorId[];
   usePlan: boolean;
+  /** Photos on the user's message (depth 0 only), sent to a vision model as data: URLs. */
+  images?: { mime: string; data: string }[];
   /** Set by the router at depth 0: chat (no tools, no plan), tools (tools, no plan) or task (plan + tools). */
   mode?: Mode;
 }
@@ -143,7 +146,10 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       const { data } = await this.db.from('conversations').select('id').eq('id', conversationId).eq('owner_id', input.userId).maybeSingle();
       if (!data) throw new Error('Conversation not found.');
     }
-    await this.db.from('messages').insert({ conversation_id: conversationId, owner_id: input.userId, role: 'user', content: goal });
+    const n = input.images?.length ?? 0;
+    // Photos are not stored; the saved message notes them so history (and later turns) know they were there.
+    const saved = n ? `${goal}${goal ? '\n\n' : ''}📷 ${n} photo${n === 1 ? '' : 's'} attached` : goal;
+    await this.db.from('messages').insert({ conversation_id: conversationId, owner_id: input.userId, role: 'user', content: saved });
 
     const { data: run, error } = await this.db
       .from('agent_runs')
@@ -223,6 +229,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       signal,
       connected,
       usePlan: true,
+      images: input.images?.length ? input.images : undefined,
     }, conversationId);
     unsub();
     if (!metaSent) this.emit(runId, { type: 'meta', runId, conversationId, model: '', provider: '' });
@@ -300,7 +307,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
           `Available tools: ${toolNames.join(', ')}.`,
       },
       ...o.history.slice(-4),
-      { role: 'user', content: o.goal },
+      { role: 'user', content: o.images?.length ? `${o.goal}\n(The user attached ${o.images.length} photo(s).)` : o.goal },
     ];
     let text = '';
     for await (const ev of routeToolTurn({ model: o.model, messages, json: true, maxTokens: 400, signal: o.signal }, this.pool)) {
@@ -347,6 +354,10 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
         ? 'You are TRILLION, an autonomous AI agent that gets real work done for the user. For software work you act like a principal engineer.'
         : 'You are a TRILLION subagent. Complete the delegated goal with your tools, then reply with a concise, factual summary of what you found or did.',
       `Current time: ${now} (Africa/Lagos).`,
+      o.depth === 0 && o.images?.length
+        ? `The user attached ${o.images.length} photo(s) to this message. Look at them carefully and answer from what you actually see; say so if something is unclear or unreadable.`
+        : '',
+      o.depth === 0 ? 'Earlier messages marked "📷 … attached" had photos you can no longer see. If the user asks about one of those, ask them to send it again.' : '',
       o.depth === 0 && o.mode === 'chat'
         ? 'This message is conversation: reply directly and naturally, like a friend who knows tech. Do not plan, do not narrate steps, do not use tools beyond a reaction or saving a memory. Only if the answer truly needs live data, the user\'s accounts, or an action, call use_tools first.'
         : 'Match effort to the message: answer simple questions directly, and use tools only when you need live data, the user\'s accounts/files, or to take an action. For real tasks, work step by step. When the request is clear, act instead of asking. Never invent tool results; if something fails, say so or try another way.',
@@ -442,7 +453,13 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
           ? [...specs, ...PLAN_TOOLS]
           : specs;
 
-    const messages: AgentMessage[] = [{ role: 'system', content: await this.systemPrompt(o) }, ...o.history, { role: 'user', content: o.goal }];
+    const userTurn: string | ContentPart[] = o.images?.length
+      ? [
+          { type: 'text', text: o.goal.trim() || 'What is in this image?' },
+          ...o.images.map((im): ContentPart => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.data}` } })),
+        ]
+      : o.goal;
+    const messages: AgentMessage[] = [{ role: 'system', content: await this.systemPrompt(o) }, ...o.history, { role: 'user', content: userTurn }];
     let finalText = '';
     let nudged = false;
     // Tapback on the user's message: emitted live and saved as a hidden marker at the top of the reply.

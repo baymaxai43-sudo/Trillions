@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import { colors, radius, space, type } from '../theme';
 import { mdBase, openLink } from './markdownStyles';
@@ -45,8 +45,11 @@ export const MessageView = memo(function MessageView({
   showMark = true,
   reaction,
   reactionLive,
+  photos,
 }: {
   m: Msg;
+  /** Local photo uris sent with this user message (this session only). */
+  photos?: string[];
   showMark?: boolean;
   /** Agent tapback on this user message. */
   reaction?: string | null;
@@ -54,15 +57,24 @@ export const MessageView = memo(function MessageView({
   reactionLive?: boolean;
 }) {
   if (m.role === 'user') {
-    return <UserMessage content={m.content} reaction={reaction} reactionLive={reactionLive} />;
+    return <UserMessage content={m.content} reaction={reaction} reactionLive={reactionLive} photos={photos} />;
   }
   return <AssistantMessage content={m.content} />;
 });
 
 /** One line reads as a pill; anything that wraps becomes a rounded card so long text stays inside the box. */
-function UserMessage({ content, reaction, reactionLive }: { content: string; reaction?: string | null; reactionLive?: boolean }) {
+function UserMessage({ content, reaction, reactionLive, photos }: { content: string; reaction?: string | null; reactionLive?: boolean; photos?: string[] }) {
   const [multiline, setMultiline] = useState(content.includes('\n'));
   return (
+    <View>
+      {!!photos?.length && (
+        <View style={s.photoRow}>
+          {photos.map((u, i) => (
+            <Image key={u + i} source={{ uri: u }} style={[s.photo, photos.length === 1 && s.photoSingle]} />
+          ))}
+        </View>
+      )}
+      {!!content && (
       <View style={[s.userRow, !!reaction && s.userRowReacted]}>
         <View style={[s.userBubble, multiline && s.userBubbleMulti]}>
           <Text
@@ -78,6 +90,8 @@ function UserMessage({ content, reaction, reactionLive }: { content: string; rea
           {!!reaction && <ReactionBadge emoji={reaction} animate={reactionLive} />}
         </View>
       </View>
+      )}
+    </View>
   );
 }
 
@@ -125,6 +139,9 @@ const s = StyleSheet.create({
     paddingVertical: space(1.25),
     paddingHorizontal: space(2),
   },
+  photoRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, marginTop: space(0.75), paddingLeft: '18%' },
+  photo: { width: 110, height: 110, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.5)' },
+  photoSingle: { width: 200, height: 200 },
   userBubbleMulti: { borderRadius: radius.bubble, paddingVertical: space(1.5) },
   userText: { ...type.body, fontSize: 15.5, lineHeight: 22, color: colors.text, fontWeight: '500', flexShrink: 1 },
   assistantRow: { flexDirection: 'row', justifyContent: 'flex-start', marginVertical: space(0.75), paddingRight: '8%' },

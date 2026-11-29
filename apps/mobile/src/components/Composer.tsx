@@ -1,6 +1,7 @@
 import { Ref, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { MAX_PHOTOS, Photo, pickPhotos } from '../lib/images';
 import { colors, space, type } from '../theme';
 
 const LINE = 21;
@@ -22,7 +23,7 @@ export function Composer({
   inputRef,
 }: {
   busy: boolean;
-  onSend: (t: string) => void;
+  onSend: (t: string, photos?: Photo[]) => void;
   onStop: () => void;
   agentMode?: boolean;
   onToggleAgent?: () => void;
@@ -36,17 +37,33 @@ export function Composer({
   const [showAttach, setShowAttach] = useState(false);
   const text = value ?? own;
   const setText = onChangeValue ?? setOwn;
-  const canSend = text.trim().length > 0;
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [picking, setPicking] = useState(false);
+  const canSend = text.trim().length > 0 || photos.length > 0;
 
   const send = () => {
     const t = text.trim();
-    if (!t) return;
+    if (!t && !photos.length) return;
     setText('');
-    onSend(t);
+    const ps = photos;
+    setPhotos([]);
+    onSend(t, ps.length ? ps : undefined);
   };
 
-  // Hark-style attach card: Camera / Photos / Files. No attachment backend exists yet,
-  // so each option says so honestly instead of pretending to work.
+  const attach = async (source: 'camera' | 'library') => {
+    setShowAttach(false);
+    setPicking(true);
+    try {
+      const got = await pickPhotos(source, MAX_PHOTOS - photos.length);
+      if (got.length) setPhotos((p) => [...p, ...got].slice(0, MAX_PHOTOS));
+    } catch {
+      Alert.alert('Photos', 'Could not open that photo. Try another one.');
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  // Hark-style attach card: Camera / Photos / Files. Files is not wired yet and says so.
   const attachRow = (icon: keyof typeof Ionicons.glyphMap, label: string, onPress: () => void) => (
     <Pressable onPress={onPress} style={({ pressed }) => [s.attachRow, pressed && s.pressed]}>
       <Ionicons name={icon} size={20} color={colors.text} />
@@ -60,8 +77,8 @@ export function Composer({
     <View style={s.outer}>
       {showAttach && (
         <View style={s.attachCard}>
-          {attachRow('camera-outline', 'Camera', () => { setShowAttach(false); Alert.alert('Camera', 'Attaching photos is coming soon.'); })}
-          {attachRow('image-outline', 'Photos', () => { setShowAttach(false); Alert.alert('Photos', 'Attaching photos is coming soon.'); })}
+          {attachRow('camera-outline', 'Camera', () => void attach('camera'))}
+          {attachRow('image-outline', 'Photos', () => void attach('library'))}
           {attachRow('folder-outline', 'Files', () => { setShowAttach(false); Alert.alert('Files', 'Attaching files is coming soon.'); })}
           {onToggleAgent && (
             <Pressable
@@ -74,11 +91,28 @@ export function Composer({
           )}
         </View>
       )}
+      {(photos.length > 0 || picking) && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.thumbs} keyboardShouldPersistTaps="handled">
+          {photos.map((p, i) => (
+            <View key={p.uri + i} style={s.thumbWrap}>
+              <Image source={{ uri: p.uri }} style={s.thumb} />
+              <Pressable onPress={() => setPhotos((x) => x.filter((_, j) => j !== i))} hitSlop={8} style={s.thumbX} accessibilityLabel="Remove photo">
+                <Ionicons name="close" size={13} color="#fff" />
+              </Pressable>
+            </View>
+          ))}
+          {picking && (
+            <View style={[s.thumb, s.thumbLoading]}>
+              <ActivityIndicator color={colors.ink} />
+            </View>
+          )}
+        </ScrollView>
+      )}
       <View style={s.pill}>
         <TextInput
           ref={inputRef}
           style={[s.input, { minHeight: LINE + 16, maxHeight: LINE * MAX_LINES + 16 }]}
-          placeholder={agentMode ? 'Give TRILLION a task' : placeholder}
+          placeholder={photos.length ? 'Ask about the photo…' : agentMode ? 'Give TRILLION a task' : placeholder}
           placeholderTextColor="rgba(17,18,20,0.45)"
           value={text}
           onChangeText={setText}
@@ -152,4 +186,9 @@ const s = StyleSheet.create({
   attachRow: { flexDirection: 'row', alignItems: 'center', gap: space(1.5), paddingHorizontal: space(2), paddingVertical: space(1.25) },
   attachLabel: { ...type.body, fontSize: 15, fontWeight: '500', color: colors.text },
   pressed: { opacity: 0.55 },
+  thumbs: { gap: space(1), paddingHorizontal: space(0.5), paddingBottom: space(1) },
+  thumbWrap: { position: 'relative' },
+  thumb: { width: 64, height: 64, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.6)' },
+  thumbLoading: { alignItems: 'center', justifyContent: 'center' },
+  thumbX: { position: 'absolute', top: -6, right: -6, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff' },
 });

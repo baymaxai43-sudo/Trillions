@@ -20,6 +20,7 @@ import { GlassBackdrop } from '../src/components/Glass';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Composer } from '../src/components/Composer';
+import type { Photo } from '../src/lib/images';
 import { MessageView } from '../src/components/MessageView';
 import { TopBar } from '../src/components/TopBar';
 import { ArtifactCard, ConfirmCard, ErrorCard } from '../src/components/AgentCards';
@@ -360,7 +361,7 @@ export default function Chat() {
 
   // ---------- sending ----------
 
-  const start = (history: ReturnType<typeof toHistory>) => {
+  const start = (history: ReturnType<typeof toHistory>, photos?: Photo[]) => {
     setPhaseBoth('connecting');
     setLive(IDLE_STATUS);
     lastEventAt.current = Date.now();
@@ -373,10 +374,11 @@ export default function Chat() {
       if (phaseRef.current === 'connecting' || phaseRef.current === 'waking') setPhaseBoth('streaming');
     };
 
-    if (agentMode) {
+    // Photos need the agent route (vision models), even with agent mode off.
+    if (agentMode || photos?.length) {
       run.current = { lastSeq: 0, done: false, attached: false };
       replayText.current = '';
-      stopRef.current = streamAgent(history, { conversationId: conv.current, model: model.current }, {
+      stopRef.current = streamAgent(history, { conversationId: conv.current, model: model.current, photos }, {
         onEvent: handleAgentEvent,
         onOpen,
         onClose: onAgentClose,
@@ -412,12 +414,13 @@ export default function Chat() {
     });
   };
 
-  const send = (text: string) => {
+  const send = (text: string, photos?: Photo[]) => {
     if (busy) return;
-    const next: ChatItem[] = [...items.filter((i) => i.kind !== 'error'), mk({ kind: 'user', content: text })];
+    const user = mk({ kind: 'user', content: text, ...(photos?.length ? { photos: photos.map((p) => p.uri) } : {}) });
+    const next: ChatItem[] = [...items.filter((i) => i.kind !== 'error'), user];
     setItems(next);
-    if (!items.some((i) => i.kind === 'user')) firstUserText.current = text;
-    start(toHistory(next));
+    if (!items.some((i) => i.kind === 'user')) firstUserText.current = text || 'Photo';
+    start(toHistory(next), photos);
   };
 
   const retry = () => {
@@ -546,6 +549,7 @@ export default function Chat() {
         return (
           <MessageView
             m={{ role: 'user', content: item.content }}
+            photos={item.photos}
             reaction={item.reaction ?? (item.key ? reactions.get(item.key) : undefined)}
             reactionLive={item.reactionLive}
           />

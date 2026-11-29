@@ -48,8 +48,19 @@ export interface ToolCall {
   extra?: Record<string, unknown>;
 }
 
+/** OpenAI-style content parts; images are data: URLs (base64), read only by vision models. */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+/** Plain text of a message's content (image parts dropped). */
+export const textOf = (c: string | ContentPart[] | null | undefined): string =>
+  typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p.type === 'text' ? p.text : '')).join('\n') : '';
+
+export const hasImages = (messages: { content?: unknown }[]): boolean =>
+  messages.some((m) => Array.isArray(m.content) && m.content.some((p: any) => p?.type === 'image_url'));
+
 export type AgentMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | ContentPart[] }
   | {
       role: 'assistant';
       content: string | null;

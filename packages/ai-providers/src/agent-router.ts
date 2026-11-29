@@ -2,7 +2,7 @@ import { gemini } from './gemini';
 import { KeyPool } from './key-pool';
 import { groq, openrouter } from './openai-compatible';
 import { candidates } from './router';
-import { AgentMessage, ProviderAdapter, ProviderError, ProviderId, ToolCall, ToolSpec } from './types';
+import { AgentMessage, hasImages, ProviderAdapter, ProviderError, ProviderId, textOf, ToolCall, ToolSpec } from './types';
 
 const ADAPTERS: Record<ProviderId, ProviderAdapter> = { gemini, groq, openrouter };
 
@@ -28,12 +28,17 @@ export type ToolTurnEvent =
  * if nothing has been streamed yet (never switches models mid-answer).
  */
 export async function* routeToolTurn(req: ToolTurnRequest, pool: KeyPool): AsyncGenerator<ToolTurnEvent> {
-  const flat = req.messages.map((m) => ({ role: m.role === 'tool' ? 'user' : m.role, content: typeof m.content === 'string' ? m.content : '' })) as any;
-  const list = candidates({ model: req.model, messages: flat, required: ['tools'] }, pool).filter(
+  const flat = req.messages.map((m) => ({ role: m.role === 'tool' ? 'user' : m.role, content: textOf(m.content as any) })) as any;
+  // A message with a photo can only go to a model that sees images (Gemini).
+  const vision = hasImages(req.messages);
+  const list = candidates({ model: req.model, messages: flat, required: vision ? ['tools', 'vision'] : ['tools'] }, pool).filter(
     (m) => !!ADAPTERS[m.provider].streamTools,
   );
   if (!list.length) {
-    yield { type: 'error', message: 'No tool-capable model is available right now.' };
+    yield {
+      type: 'error',
+      message: vision ? 'Reading images needs a Gemini key (GEMINI_API_KEYS), and none is available right now.' : 'No tool-capable model is available right now.',
+    };
     return;
   }
   // What each provider tried, for the final error event (see routeStream).

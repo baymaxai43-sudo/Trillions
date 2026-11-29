@@ -44,6 +44,11 @@ export const AgentRequest = z.object({
     .max(60),
   model: z.string().default('auto'),
   maxSteps: z.number().int().min(1).max(25).optional(),
+  /** Photos attached to the last user message: base64 (no data: prefix), about 5 MB each at most. */
+  images: z
+    .array(z.object({ mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/heic']), data: z.string().min(16).max(7_000_000) }))
+    .max(4)
+    .optional(),
 });
 export type AgentRequest = z.infer<typeof AgentRequest>;
 

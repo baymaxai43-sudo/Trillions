@@ -8,7 +8,7 @@ export type PlanStep = { title: string; status: PlanStatus };
 
 /** Everything the chat list can show. `key` is a stable id for list rendering. */
 export type ChatItem = { key?: string } & (
-  | { kind: 'user'; content: string; reaction?: string; reactionLive?: boolean }
+  | { kind: 'user'; content: string; reaction?: string; reactionLive?: boolean; photos?: string[] }
   | { kind: 'assistant'; content: string }
   | { kind: 'plan'; steps: PlanStep[] }
   | { kind: 'tool'; id: string; name: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; summary?: string; depth: number }
@@ -35,11 +35,23 @@ export const mk = <T extends ChatItem>(item: T): T => (item.key ? item : { ...it
 
 export type PendingConfirmation = { runId: string; id: string; tool: string; summary: string; args: Record<string, unknown> };
 
-export const toHistory = (items: ChatItem[]): Msg[] =>
-  items
-    .filter((i): i is Extract<ChatItem, { kind: 'user' | 'assistant' }> => (i.kind === 'user' || i.kind === 'assistant') && !!i.content)
+const photoNote = (n: number) => `📷 ${n} photo${n === 1 ? '' : 's'} attached`;
+
+export const toHistory = (items: ChatItem[]): Msg[] => {
+  const kept = items.filter(
+    (i): i is Extract<ChatItem, { kind: 'user' | 'assistant' }> =>
+      (i.kind === 'user' || i.kind === 'assistant') && (!!i.content || (i.kind === 'user' && !!i.photos?.length)),
+  );
+  return kept.map((i, idx) => {
+    let content = i.content;
+    // Earlier photos are gone by now: note them. The newest message's photos travel separately.
+    const n = i.kind === 'user' ? (i.photos?.length ?? 0) : 0;
+    if (n && idx < kept.length - 1 && !content.includes('📷')) content = content ? `${content}\n\n${photoNote(n)}` : photoNote(n);
+    if (!content) content = n ? 'What is in this photo?' : content;
     // The API caps each message at 40k chars; a reply with a big summary card could exceed it.
-    .map((i) => ({ role: i.kind, content: i.content.length > 40_000 ? `${i.content.slice(0, 39_900)}\n…(truncated)` : i.content }));
+    return { role: i.kind, content: content.length > 40_000 ? `${content.slice(0, 39_900)}\n…(truncated)` : content };
+  });
+};
 
 /** What the status pill shows while a run is busy. */
 export type LiveStatus = { text: string | null; streamingText: boolean };
@@ -65,11 +77,20 @@ export function nextStatus(prev: LiveStatus, ev: { type?: string; text?: unknown
 }
 
 /** Starts an agent run and streams its events. The run keeps going server-side if this detaches. */
-export function streamAgent(messages: Msg[], opts: { conversationId?: string; model?: string }, handlers: SseHandlers) {
+export function streamAgent(
+  messages: Msg[],
+  opts: { conversationId?: string; model?: string; photos?: { mime: string; data: string }[] },
+  handlers: SseHandlers,
+) {
   return openSse(
     'POST',
     '/v1/agent/stream',
-    { messages: messages.slice(-40), conversationId: opts.conversationId, model: opts.model ?? 'auto' },
+    {
+      messages: messages.slice(-40),
+      conversationId: opts.conversationId,
+      model: opts.model ?? 'auto',
+      ...(opts.photos?.length ? { images: opts.photos.map((p) => ({ mime: p.mime, data: p.data })) } : {}),
+    },
     handlers,
   );
 }
