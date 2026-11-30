@@ -45,7 +45,7 @@ export function HowTo({ steps, tokenUrl, label }: { steps: string[]; tokenUrl: s
  * Secure paste field. The token goes straight to POST /v1/connect/:provider/key and is cleared from
  * state right after; it never becomes a chat message.
  */
-export function TokenForm({ provider, label, placeholder, onSaved, onCancel }: { provider: ProviderId; label: string; placeholder?: string; onSaved: (account: string | null) => void; onCancel?: () => void }) {
+export function TokenForm({ provider, label, placeholder, onSaved, onCancel, compact }: { provider: ProviderId; label: string; placeholder?: string; onSaved: (account: string | null) => void; onCancel?: () => void; compact?: boolean }) {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +98,7 @@ export function TokenForm({ provider, label, placeholder, onSaved, onCancel }: {
           {busy ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Save securely</Text>}
         </Pressable>
       </View>
-      <Text style={s.fine}>Checked with {label}, encrypted on the server, never shown to the AI.</Text>
+      {!compact && <Text style={s.fine}>Checked with {label}, encrypted on the server, never shown to the AI.</Text>}
     </View>
   );
 }
@@ -146,10 +146,13 @@ export function ConnectOptions({
   placeholder,
   onConnected,
   onCancel,
+  compact,
 }: {
   provider: ProviderId;
   label: string;
   oauth?: boolean;
+  /** Chat card: just the input (no how-to steps). Settings keeps the full guide. */
+  compact?: boolean;
   howTo: string[];
   tokenUrl: string;
   placeholder?: string;
@@ -168,8 +171,8 @@ export function ConnectOptions({
       )}
       {paste && (
         <>
-          <HowTo steps={howTo} tokenUrl={tokenUrl} label={label} />
-          <TokenForm provider={provider} label={label} placeholder={placeholder} onSaved={onConnected} onCancel={onCancel} />
+          {!compact && <HowTo steps={howTo} tokenUrl={tokenUrl} label={label} />}
+          <TokenForm provider={provider} label={label} placeholder={placeholder} onSaved={onConnected} onCancel={onCancel} compact={compact} />
         </>
       )}
     </View>
@@ -177,7 +180,8 @@ export function ConnectOptions({
 }
 
 /** In-chat card shown when the agent calls request_connection. */
-export function ConnectCard({ item }: { item: Extract<ChatItem, { kind: 'connect' }> }) {
+/** onConnected fires once when the user connects from this card, so the chat can carry on by itself. */
+export function ConnectCard({ item, onConnected }: { item: Extract<ChatItem, { kind: 'connect' }>; onConnected?: (label: string) => void }) {
   const [connected, setConnected] = useState(item.connected);
   const [account, setAccount] = useState(item.accountLabel);
   const [replacing, setReplacing] = useState(false);
@@ -224,9 +228,7 @@ export function ConnectCard({ item }: { item: Extract<ChatItem, { kind: 'connect
           <ProviderMark id={item.provider} on={connected} />
           <View style={s.flex}>
             <Text style={s.title}>{connected ? `${item.label} connected` : `Connect ${item.label}`}</Text>
-            <Text style={s.sub} numberOfLines={3}>
-              {connected ? (account ? `Connected as ${account}` : 'Ready to use') : item.reason || 'Connect your account to continue.'}
-            </Text>
+            {connected && <Text style={s.sub} numberOfLines={1}>{account ? `Connected as ${account}` : 'Ready to use'}</Text>}
           </View>
           {connected && !replacing && <Ionicons name="checkmark-circle" size={22} color={colors.success} />}
         </View>
@@ -238,8 +240,12 @@ export function ConnectCard({ item }: { item: Extract<ChatItem, { kind: 'connect
               oauth={oauth}
               howTo={item.howTo}
               tokenUrl={item.tokenUrl}
+              compact
+              placeholder="Paste access token"
               onConnected={(label) => {
+                const first = !connected;
                 setConnected(true);
+                if (first) onConnected?.(item.label);
                 setAccount(label);
                 setReplacing(false);
                 if (!label) void refresh(() => true);
@@ -250,7 +256,7 @@ export function ConnectCard({ item }: { item: Extract<ChatItem, { kind: 'connect
         )}
         {connected && !replacing && (
           <View style={s.doneRow}>
-            <Text style={s.fine}>Reply “done” and TRILLION will continue.</Text>
+            <View style={s.flex} />
             <Pressable onPress={() => setReplacing(true)} hitSlop={8}>
               <Text style={s.replace}>Reconnect</Text>
             </Pressable>

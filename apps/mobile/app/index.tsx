@@ -572,7 +572,8 @@ export default function Chat() {
           />
         );
       case 'connect':
-        return <ConnectCard item={item} />;
+        // Connecting from the card continues the task by itself: no need to type "done".
+        return <ConnectCard item={item} onConnected={(label) => !busy && send(`Connected ${label}. Continue.`)} />;
       case 'error':
         return <ErrorCard message={item.message} onRetry={!busy && lastUserIdx >= 0 ? retry : undefined} />;
     }
