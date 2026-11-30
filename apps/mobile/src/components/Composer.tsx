@@ -125,11 +125,8 @@ export function Composer({
           <Pressable onPress={plus} hitSlop={8} style={({ pressed }) => [s.icon, pressed && s.pressed]} accessibilityLabel="Add">
             <Ionicons name="add" size={24} color="rgba(17,18,20,0.6)" />
           </Pressable>
-          {busy && (!text.trim() || photos.length > 0) ? (
-            <Pressable onPress={onStop} style={({ pressed }) => [s.send, pressed && s.pressed]} accessibilityLabel="Stop">
-              <View style={s.stopSquare} />
-            </Pressable>
-          ) : canSend ? (
+          {/* No stop button: while TRILLION works, typing sends (say "stop" to stop it); otherwise the mic. */}
+          {canSend && !(busy && photos.length > 0) ? (
             <Pressable onPress={send} style={({ pressed }) => [s.send, pressed && s.pressed]} accessibilityLabel="Send">
               <Ionicons name="arrow-up" size={19} color="#fff" />
             </Pressable>

@@ -436,6 +436,11 @@ export default function Chat() {
       const t = text.trim();
       if (!t || photos?.length) return;
       setItems((prev) => [...prev, mk({ kind: 'user', content: t })]);
+      // A plain "stop" stops right away (there is no stop button any more).
+      if (/^(stop|cancel|abort|stop it|wait stop|hold on)[.!]*$/i.test(t)) {
+        stop();
+        return;
+      }
       const id = run.current.id;
       if (!id) {
         pendingContinue.current = t;
