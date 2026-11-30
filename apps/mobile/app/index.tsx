@@ -85,6 +85,8 @@ export default function Chat() {
   const [scrolled, setScrolled] = useState(false);
   const [live, setLive] = useState<LiveStatus>(IDLE_STATUS);
   const busy = phase !== 'idle';
+  // A connection finished while TRILLION was still talking: carry on as soon as it is free.
+  const pendingContinue = useRef<string | null>(null);
 
   const conv = useRef<string | undefined>();
   const model = useRef('auto');
@@ -414,6 +416,14 @@ export default function Chat() {
     });
   };
 
+  useEffect(() => {
+    if (busy || !pendingContinue.current) return;
+    const t = pendingContinue.current;
+    pendingContinue.current = null;
+    send(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
+
   const send = (text: string, photos?: Photo[]) => {
     if (busy) return;
     const user = mk({ kind: 'user', content: text, ...(photos?.length ? { photos: photos.map((p) => p.uri) } : {}) });
@@ -573,7 +583,16 @@ export default function Chat() {
         );
       case 'connect':
         // Connecting from the card continues the task by itself: no need to type "done".
-        return <ConnectCard item={item} onConnected={(label) => !busy && send(`Connected ${label}. Continue.`)} />;
+        return (
+          <ConnectCard
+            item={item}
+            onConnected={(label) => {
+              const t = `Connected ${label}. Continue.`;
+              if (busy) pendingContinue.current = t;
+              else send(t);
+            }}
+          />
+        );
       case 'error':
         return <ErrorCard message={item.message} onRetry={!busy && lastUserIdx >= 0 ? retry : undefined} />;
     }

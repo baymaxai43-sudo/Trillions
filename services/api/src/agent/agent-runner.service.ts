@@ -477,7 +477,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
         turnText += t;
         if (o.depth === 0) this.emit(o.runId, { type: 'delta', text: t });
       };
-      for await (const ev of routeToolTurn({ model: o.model, messages, tools: withPlanTools(), signal: o.signal, effort: effort(), firstChunkTimeoutMs: o.images?.length ? 30_000 : 20_000 }, this.pool)) {
+      for await (const ev of routeToolTurn({ model: o.model, messages, tools: withPlanTools(), signal: o.signal, effort: effort(), firstChunkTimeoutMs: o.images?.length ? 30_000 : o.mode === 'task' ? 45_000 : 20_000 }, this.pool)) {
         if (ev.type === 'meta') this.track(o.runId, { model: ev.model, provider: ev.provider });
         else if (ev.type === 'delta') show(filter.push(ev.text));
         else if (ev.type === 'usage') this.track(o.runId, ev);
