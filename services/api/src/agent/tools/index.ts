@@ -1,6 +1,7 @@
 import { ConnectorId } from '../../connect/providers';
 import { cancelScheduledTask, createFile, forget, getTime, listScheduledTasks, reactToMessage, recall, remember, runCode, scheduleTask, showSummary, spawnSubtask } from './builtin';
 import { requestConnection } from './connect';
+import { composioTools } from './composio';
 import { githubTools } from './github';
 import { githubMoreTools } from './github-more';
 import { netlifyMoreTools } from './netlify-more';
@@ -19,7 +20,7 @@ import { fetchUrl, webExtract, webSearch } from './web';
 export const ALL_TOOLS: ToolDef[] = [
   getTime, remember, recall, forget, fetchUrl, webSearch, webExtract, createFile, publishWebsite, spawnSubtask,
   scheduleTask, listScheduledTasks, cancelScheduledTask, runCode, requestConnection, showSummary, reactToMessage,
-  ...githubTools, ...githubMoreTools, ...vercelTools, ...vercelMoreTools, ...renderTools, ...renderMoreTools, ...supabaseTools, ...supabaseMoreTools, ...netlifyTools, ...netlifyMoreTools, ...googleTools,
+  ...githubTools, ...githubMoreTools, ...composioTools, ...vercelTools, ...vercelMoreTools, ...renderTools, ...renderMoreTools, ...supabaseTools, ...supabaseMoreTools, ...netlifyTools, ...netlifyMoreTools, ...googleTools,
 ];
 
 /** Tools available for this user right now (provider tools only when that provider is connected). */

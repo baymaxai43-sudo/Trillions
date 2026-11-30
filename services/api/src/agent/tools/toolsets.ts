@@ -5,11 +5,12 @@ import type { ToolDef } from './types';
  * instead of every tool (fewer input tokens, faster first token, better tool choice).
  * The model can load more groups itself with find_tools.
  */
-export type Toolset = 'core' | 'github' | 'github_more' | 'vercel' | 'render' | 'supabase' | 'netlify' | 'google' | 'web' | 'schedule' | 'files';
+export type Toolset = 'core' | 'apps' | 'github' | 'github_more' | 'vercel' | 'render' | 'supabase' | 'netlify' | 'google' | 'web' | 'schedule' | 'files';
 
-export const TOOLSETS: Exclude<Toolset, 'core'>[] = ['github', 'github_more', 'vercel', 'render', 'supabase', 'netlify', 'google', 'web', 'schedule', 'files'];
+export const TOOLSETS: Exclude<Toolset, 'core'>[] = ['apps', 'github', 'github_more', 'vercel', 'render', 'supabase', 'netlify', 'google', 'web', 'schedule', 'files'];
 
 export const TOOLSET_INFO: Record<Exclude<Toolset, 'core'>, string> = {
+  apps: 'Everyday and work apps via one gateway: Gmail, Google Calendar/Drive/Docs/Sheets, Outlook, Slack, Discord, Notion, Linear, Jira, Trello, Asana, Figma, Sentry, Stripe, X, LinkedIn, YouTube, Spotify, Dropbox, Zoom and 1,000+ more',
   github: 'GitHub: create/read repos, files, branches, commits, compare, pull requests and reviews, issues and comments, CI runs and logs',
   github_more: 'GitHub extras: repo settings/delete/fork, labels, releases and tags, run/re-run/cancel workflows, search GitHub, collaborators, gists, delete branches, update PR branch',
   vercel: 'Vercel: projects, deployments, build logs, redeploys',
@@ -35,6 +36,7 @@ const GITHUB_MORE = new Set([
 ]);
 
 export function toolsetOf(t: ToolDef): Toolset {
+  if (t.name.startsWith('apps_')) return 'apps';
   if (GITHUB_MORE.has(t.name)) return 'github_more';
   if (t.provider) return t.provider as Toolset;
   if (CORE.has(t.name)) return 'core';
@@ -52,6 +54,7 @@ const RULES: [Exclude<Toolset, 'core'>, RegExp][] = [
   ['supabase', /\b(supabase|database|db|sql|tables?|migrations?|postgres|rls|edge functions?)\b/i],
   ['netlify', /\bnetlify\b/i],
   ['google', /\b(gmail|e-?mails?|inbox)\b/i],
+  ['apps', /\b(gmail|e-?mails?|inbox|outlook|calendar|meetings?|events?|schedule a call|google (drive|docs?|sheets?|slides|meet)|drive|docs?|sheets?|spreadsheet|slack|discord|telegram|whatsapp|notion|linear|jira|trello|asana|clickup|monday|figma|sentry|stripe|paypal|hubspot|salesforce|twitter|tweet|x\.com|linkedin|youtube|spotify|dropbox|zoom|airtable|calendly|todoist|reddit|instagram|facebook|shopify|mailchimp|intercom|zendesk|apps?|connect(ed)? (my )?\w+)\b/i],
   ['web', /(https?:\/\/|www\.)|\b(search|google it|look (it )?up|latest|newest|news|today'?s?|current(ly)?|right now|this (week|month|year)|price|cost of|weather|docs? for|documentation|who is|who won|score)\b/i],
   ['schedule', /\b(remind( me)?|reminders?|schedul(e|ed|es|ing)|every (day|morning|night|week|hour|\d+)|daily|weekly|tomorrow at|cron|recurring)\b/i],
   ['files', /\b(files?|documents?|pdf|csv|spreadsheet|html|web ?page|website|landing page|publish|run (this |the )?code|python script|js script)\b/i],
