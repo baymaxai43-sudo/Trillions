@@ -83,6 +83,16 @@ export class AgentController {
     return { ok: true };
   }
 
+  /** The user typed while TRILLION was working: hand it to the running task instead of waiting. */
+  @Post('runs/:id/message')
+  async message(@Param('id', ParseUUIDPipe) id: string, @Body() body: { text?: string }, @Req() req: AuthedRequest) {
+    const live = this.runs.get(id);
+    if (!live || live.ownerId !== req.user.id) throw new NotFoundException();
+    const text = String(body?.text ?? '').trim().slice(0, 8000);
+    if (!text) return { ok: false };
+    return { ok: await this.runner.steer(id, req.user.id, text) };
+  }
+
   @Post('runs/:id/cancel')
   cancel(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthedRequest) {
     const live = this.runs.get(id);

@@ -11,6 +11,8 @@ interface LiveRun {
   listeners: Set<Listener>;
   abort: AbortController;
   pending: Map<string, (approve: boolean) => void>;
+  /** Messages the user sent while this run was working; the loop picks them up at its next step. */
+  inbox: string[];
   finishedAt?: number;
 }
 
@@ -32,7 +34,7 @@ export class RunManager implements OnModuleDestroy {
   }
 
   create(id: string, ownerId: string): LiveRun {
-    const run: LiveRun = { id, ownerId, seq: 0, events: [], listeners: new Set(), abort: new AbortController(), pending: new Map() };
+    const run: LiveRun = { id, ownerId, seq: 0, events: [], listeners: new Set(), abort: new AbortController(), pending: new Map(), inbox: [] };
     this.runs.set(id, run);
     return run;
   }
@@ -82,6 +84,25 @@ export class RunManager implements OnModuleDestroy {
     run.finishedAt = Date.now();
     for (const resolve of run.pending.values()) resolve(false);
     run.pending.clear();
+  }
+
+  /** Queue a message for a running run. False when the run is gone or finished. */
+  pushMessage(id: string, text: string): boolean {
+    const run = this.runs.get(id);
+    if (!run || run.finishedAt) return false;
+    run.inbox.push(text);
+    return true;
+  }
+
+  hasMessages(id: string): boolean {
+    return !!this.runs.get(id)?.inbox.length;
+  }
+
+  /** Take every queued message (oldest first). */
+  drainMessages(id: string): string[] {
+    const run = this.runs.get(id);
+    if (!run || !run.inbox.length) return [];
+    return run.inbox.splice(0, run.inbox.length);
   }
 
   cancel(id: string): boolean {

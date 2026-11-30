@@ -44,6 +44,7 @@ import {
   streamAgent,
   TERMINAL,
   toHistory,
+  sendToRun,
 } from '../src/lib/agent';
 import { ensureTitle, getConversation, greeting, loadMessages } from '../src/lib/conversations';
 import { onOpenConversation } from '../src/lib/nav';
@@ -87,6 +88,8 @@ export default function Chat() {
   const busy = phase !== 'idle';
   // A connection finished while TRILLION was still talking: carry on as soon as it is free.
   const pendingContinue = useRef<string | null>(null);
+  /** Like pendingContinue, but its bubble is already on screen (a mid-run message the run missed). */
+  const pendingShown = useRef(false);
 
   const conv = useRef<string | undefined>();
   const model = useRef('auto');
@@ -420,12 +423,34 @@ export default function Chat() {
     if (busy || !pendingContinue.current) return;
     const t = pendingContinue.current;
     pendingContinue.current = null;
-    send(t);
+    if (pendingShown.current) {
+      pendingShown.current = false;
+      start(toHistory(items));
+    } else send(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
 
   const send = (text: string, photos?: Photo[]) => {
-    if (busy) return;
+    if (busy) {
+      // Typed while TRILLION is working: it joins the running task instead of waiting.
+      const t = text.trim();
+      if (!t || photos?.length) return;
+      setItems((prev) => [...prev, mk({ kind: 'user', content: t })]);
+      const id = run.current.id;
+      if (!id) {
+        pendingContinue.current = t;
+        pendingShown.current = true;
+        return;
+      }
+      void sendToRun(id, t).then((ok) => {
+        // The run finished just before it arrived: start a new turn with it as soon as we're idle.
+        if (!ok) {
+          pendingContinue.current = t;
+          pendingShown.current = true;
+        }
+      });
+      return;
+    }
     const user = mk({ kind: 'user', content: text, ...(photos?.length ? { photos: photos.map((p) => p.uri) } : {}) });
     const next: ChatItem[] = [...items.filter((i) => i.kind !== 'error'), user];
     setItems(next);

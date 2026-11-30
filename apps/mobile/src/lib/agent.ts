@@ -110,6 +110,11 @@ export const confirmAction = (runId: string, confirmationId: string, approve: bo
   apiFetch('/v1/agent/confirm', { method: 'POST', body: { runId, confirmationId, approve } });
 
 export const cancelRun = (runId: string) => apiFetch(`/v1/agent/runs/${runId}/cancel`, { method: 'POST' });
+/** Hand a message to a run that is still working. False when the run already ended. */
+export const sendToRun = (runId: string, text: string) =>
+  apiFetch<{ ok: boolean }>(`/v1/agent/runs/${runId}/message`, { method: 'POST', body: { text }, timeoutMs: 15_000 })
+    .then((r) => !!r?.ok)
+    .catch(() => false);
 
 export const TOOL_LABELS: Record<string, string> = {
   get_time: 'Checking the time',

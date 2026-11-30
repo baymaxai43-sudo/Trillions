@@ -109,6 +109,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
   private offConnections?: () => void;
   private stepSeq = new Map<string, number>();
   /** Memories for the system prompt, read once per run instead of on every rebuild. */
+  private runConv = new Map<string, string>();
   private memCache = new Map<string, [{ id: string; content: string }[], { id: string; content: string }[]]>();
   private usage = new Map<string, { in: number; out: number; model?: string; provider?: string }>();
 
@@ -171,6 +172,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     if (error) throw new Error('Could not create the run.');
     const runId = run.id as string;
     const live = this.runs.create(runId, input.userId);
+    this.runConv.set(runId, conversationId);
 
     void this.execute(runId, conversationId, input, live.abort.signal).catch((err) => {
       this.logger.error(`run ${runId} crashed: ${(err as Error).message}`);
@@ -295,9 +297,18 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     this.stepSeq.delete(runId);
     this.usage.delete(runId);
     this.memCache.delete(runId);
+    this.runConv.delete(runId);
   }
 
   // ---- Planner --------------------------------------------------------------------
+
+  /** A message the user sent while this run is working: saved to the chat and handed to the loop. */
+  async steer(runId: string, userId: string, text: string): Promise<boolean> {
+    if (!this.runs.pushMessage(runId, text)) return false;
+    const conv = this.runConv.get(runId);
+    if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: text });
+    return true;
+  }
 
   /** chat = just talk; tools = lookups or a few actions; task = multi-step work (more thinking, a visible plan). */
   private pickMode(o: LoopOpts): Mode {
@@ -457,6 +468,24 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
 
     for (let step = 0; step < o.maxSteps; step++) {
       if (o.signal.aborted) return { ok: false, text: finalText || 'Cancelled.' };
+      // New messages typed while we work join the conversation right here, between steps.
+      if (o.depth === 0) {
+        const inbox = this.runs.drainMessages(o.runId);
+        if (inbox.length) {
+          if (chatOnly) {
+            chatOnly = false;
+            o.mode = 'tools';
+          }
+          for (const t of inbox) for (const set of pickToolsets(t)) o.toolsets?.add(set);
+          ({ tools, byName, specs } = this.buildTools(o));
+          messages.push({
+            role: 'user',
+            content:
+              `${inbox.join('\n\n')}\n\n[Sent while you were working. Read it as part of this conversation: if it corrects or adds to the current task, adapt and keep going; ` +
+              'if it is a new request, handle it too (after the current one unless it is urgent); if it asks you to stop or cancel, stop and say so briefly. Do not restart work already done.]',
+          });
+        }
+      }
       // A connection was saved or removed mid-run (e.g. via the paste card): refresh the tool list.
       const v = this.connVersion.get(o.userId) ?? 0;
       let refreshPrompt = step > 0 && this.plans.has(o.runId) && o.depth === 0;
@@ -494,6 +523,13 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
             role: 'user',
             content: '(system) Your last reply was tool-call text, which the user cannot see. Call tools through the tool API, or answer the user in plain Markdown.',
           });
+          continue;
+        }
+        // The user typed something while this answer was being written: answer that too before finishing.
+        if (o.depth === 0 && this.runs.hasMessages(o.runId) && step < o.maxSteps - 1) {
+          messages.push({ role: 'assistant', content: turnText || '(done)' });
+          this.emit(o.runId, { type: 'delta', text: '\n\n' });
+          finalText += '\n\n';
           continue;
         }
         return { ok: true, text: withReaction(finalText) };
