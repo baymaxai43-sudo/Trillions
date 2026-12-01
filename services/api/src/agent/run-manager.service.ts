@@ -25,6 +25,7 @@ const MAX_BUFFER = 5000;
  */
 @Injectable()
 export class RunManager implements OnModuleDestroy {
+  private asks = new Map<string, { questionId: string; done: (v: string | null) => void }>();
   private runs = new Map<string, LiveRun>();
   private gc = setInterval(() => this.collect(), 5 * 60_000).unref();
 
@@ -111,6 +112,37 @@ export class RunManager implements OnModuleDestroy {
     run.abort.abort();
     for (const resolve of run.pending.values()) resolve(false);
     run.pending.clear();
+    return true;
+  }
+
+  /** A question card is waiting on the user: resolves with their answer, or null on timeout/cancel. */
+  waitForAnswer(id: string, questionId: string, timeoutMs: number): Promise<string | null> {
+    const run = this.runs.get(id);
+    if (!run) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => done(null), timeoutMs);
+      const onAbort = () => done(null);
+      const done = (v: string | null) => {
+        clearTimeout(timer);
+        run.abort.signal.removeEventListener('abort', onAbort);
+        this.asks.delete(id);
+        resolve(v);
+      };
+      run.abort.signal.addEventListener('abort', onAbort);
+      this.asks.set(id, { questionId, done });
+    });
+  }
+
+  /** The id of the question this run is waiting on, if any. */
+  pendingQuestion(id: string): string | null {
+    return this.asks.get(id)?.questionId ?? null;
+  }
+
+  answerQuestion(id: string, ownerId: string, questionId: string, answer: string): boolean {
+    const run = this.runs.get(id);
+    const ask = this.asks.get(id);
+    if (!run || run.ownerId !== ownerId || !ask || ask.questionId !== questionId) return false;
+    ask.done(answer);
     return true;
   }
 

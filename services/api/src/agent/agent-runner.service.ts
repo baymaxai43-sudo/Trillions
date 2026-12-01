@@ -102,6 +102,36 @@ const PLAN_TOOLS: ToolSpec[] = [
   },
 ];
 
+const ASK_TOOL: ToolSpec = {
+  type: 'function',
+  function: {
+    name: 'ask_user',
+    description:
+      'Pause and ask the user one clear question when you are missing something that changes the result (which repo, which option, scope, a name). ' +
+      'The run waits for the answer, then you continue with it. Give 2-4 options when the answer is one of a few choices; leave options empty for an open question. ' +
+      'Never ask what you can find out with a tool, and never ask for tokens or passwords.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'One short, complete question (max ~200 chars).' },
+        context: { type: 'string', description: 'Optional one line on why you need it.' },
+        options: {
+          type: 'array',
+          maxItems: 4,
+          items: {
+            type: 'object',
+            properties: { label: { type: 'string', description: 'The choice, a few words.' }, detail: { type: 'string', description: 'Optional short explanation.' } },
+            required: ['label'],
+          },
+        },
+        allow_other: { type: 'boolean', description: 'Let the user type their own answer (default true).' },
+      },
+      required: ['question'],
+    },
+  },
+};
+const ASK_TIMEOUT_MS = 30 * 60_000;
+
 @Injectable()
 export class AgentRunner implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentRunner.name);
@@ -308,7 +338,18 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
 
   /** A message the user sent while this run is working: saved to the chat and handed to the loop. */
   async steer(runId: string, userId: string, text: string): Promise<boolean> {
+    // A question card is open: a typed reply answers it.
+    const q = this.runs.pendingQuestion(runId);
+    if (q) return this.answer(runId, userId, q, text);
     if (!this.runs.pushMessage(runId, text)) return false;
+    const conv = this.runConv.get(runId);
+    if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: text });
+    return true;
+  }
+
+  /** The user answered a question card (or typed while one was open): resume the paused run. */
+  async answer(runId: string, userId: string, questionId: string, text: string): Promise<boolean> {
+    if (!this.runs.answerQuestion(runId, userId, questionId, text)) return false;
     const conv = this.runConv.get(runId);
     if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: text });
     return true;
@@ -392,7 +433,14 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       `Connected accounts: ${o.connected.join(', ') || 'none'}. Not connected: ${missing.join(', ') || 'none'}. If a task needs one that is not connected, or the user asks to connect one, call request_connection with that provider. Gmail/Google is not available.`,
       mem.length ? `What you remember about the user:\n${mem.map((m) => `- ${m}`).join('\n')}` : 'No saved memories yet. Use remember for durable preferences the user states.',
       o.depth === 0 && o.mode !== 'chat' && !plan?.length
-        ? 'For multi-step work (3 or more actions), first call replan with 2-6 short, concrete steps, then mark them with update_plan_step as you go. For a quick lookup or a single action, skip the plan and just do it.'
+        ? 'For a big or multi-step job (3 or more actions), break it down before acting: work out exactly what the user wants and what "done" looks like, then call replan with 2-8 small, concrete, checkable steps in order, ' +
+          'then work through them one at a time and mark each with update_plan_step. For a quick lookup or a single action, skip the plan and just do it.'
+        : '',
+      o.depth === 0
+        ? 'When you do not understand the task, or a missing detail would change the result (which repo or project, which of several options, scope, names, risky choices), ask before acting. ' +
+          'Use ask_user: it pauses the run and shows the user a question card, then you continue with their answer. Give 2-4 short options (A-D) when the answer is one of a few choices; ' +
+          'no options for an open question. Ask one question at a time, only what you cannot find out yourself with a tool, and never ask again about something already answered. ' +
+          'Do not ask for things that do not change the result, and do not ask before simple, safe actions.'
         : '',
       o.depth === 0 && o.mode !== 'chat'
         ? `You only have the tools this request seemed to need. If you need another group (${TOOLSETS.join(', ')}), call find_tools first.`
@@ -455,7 +503,8 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     const withPlanTools = () => {
       const base = chatOnly ? specs.filter((t) => CHAT_TOOLS.has(t.function.name)) : specs;
       const more = o.toolsets && o.toolsets.size <= TOOLSETS.length ? [FIND_TOOLS_SPEC] : [];
-      return o.depth === 0 && !chatOnly ? [...base, ...more, ...PLAN_TOOLS] : [...base, ...more];
+      if (o.depth > 0) return [...base, ...more];
+      return chatOnly ? [...base, ASK_TOOL] : [...base, ...more, ...PLAN_TOOLS, ASK_TOOL];
     };
 
     const userTurn: string | ContentPart[] = o.images?.length
@@ -603,6 +652,10 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
           });
           continue;
         }
+        if (call.name === 'ask_user') {
+          messages.push({ role: 'tool', tool_call_id: call.id, content: await this.askUser(o, args) });
+          continue;
+        }
         if (call.name === 'update_plan_step' || call.name === 'replan') {
           messages.push({ role: 'tool', tool_call_id: call.id, content: this.handlePlanTool(o, call.name, args) });
           continue;
@@ -680,6 +733,50 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       this.security.set(runId, s);
     }
     return s;
+  }
+
+  /** Show a question card, pause the run until the user answers, and hand the answer back to the model. */
+  private async askUser(o: LoopOpts, args: any): Promise<string> {
+    if (o.depth > 0) return 'Only the main task can ask the user. Make a sensible assumption, say it in your result, and continue.';
+    if (this.sec(o.runId).scheduled) {
+      return 'This is an unattended scheduled run, so nobody can answer now. Make the safest reasonable assumption, state it clearly in your reply, and continue.';
+    }
+    const question = String(args?.question ?? '').trim().slice(0, 400);
+    if (!question) return JSON.stringify({ ok: false, error: 'question is required' });
+    const raw: unknown[] = Array.isArray(args?.options) ? args.options.slice(0, 4) : [];
+    const options = raw
+      .map((x: any, i) => ({
+        key: 'ABCD'[i],
+        label: String(typeof x === 'string' ? x : x?.label ?? '').trim().slice(0, 120),
+        detail: typeof x === 'object' && x?.detail ? String(x.detail).trim().slice(0, 200) : undefined,
+      }))
+      .filter((x) => x.label)
+      .map((x, i) => ({ ...x, key: 'ABCD'[i] }));
+    const allowOther = options.length === 0 || args?.allow_other !== false;
+    const context = args?.context ? String(args.context).trim().slice(0, 240) : undefined;
+    const id = `q_${randomBytes(6).toString('hex')}`;
+    const ev = { type: 'question' as const, id, question, context, options, allowOther };
+    this.emit(o.runId, { ...ev, depth: 0 });
+    await this.saveStep(o.runId, o.userId, { kind: 'message', summary: `Asked: ${question}`.slice(0, 300), data: { event: ev } });
+    // Keep the question in the conversation so a reloaded chat (and later turns) still has it.
+    const conv = this.runConv.get(o.runId);
+    if (conv) {
+      const shown = [question, ...options.map((x) => `${x.key}. ${x.label}`)].join('\n');
+      await this.db.from('messages').insert({ conversation_id: conv, owner_id: o.userId, role: 'assistant', content: shown });
+    }
+    await this.setStatus(o.runId, 'waiting_approval');
+    this.progress(o, 'Waiting for your answer');
+    const answer = await this.runs.waitForAnswer(o.runId, id, ASK_TIMEOUT_MS);
+    if (o.signal.aborted) return 'Cancelled.';
+    await this.setStatus(o.runId, 'running');
+    if (answer == null) {
+      this.emit(o.runId, { type: 'question_answered', id, answer: '', depth: 0 });
+      return 'The user did not answer in time. Do not guess on anything risky: finish only what does not depend on the answer, then end your reply by asking the question again in one line.';
+    }
+    this.emit(o.runId, { type: 'question_answered', id, answer, depth: 0 });
+    await this.saveStep(o.runId, o.userId, { kind: 'message', summary: `Answered: ${answer}`.slice(0, 300), data: { event: { type: 'question_answered', id, answer } } });
+    this.progress(o, 'Thinking');
+    return `The user answered: "${answer}". Treat this as part of the task, combine it with what you already know, and continue the work now without asking the same thing again.`;
   }
 
   private handlePlanTool(o: LoopOpts, name: string, args: any): string {

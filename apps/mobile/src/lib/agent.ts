@@ -25,6 +25,18 @@ export type ChatItem = { key?: string } & (
       connected: boolean;
       accountLabel: string | null;
     }
+  | {
+      kind: 'question';
+      id: string;
+      question: string;
+      context?: string;
+      options: { key: string; label: string; detail?: string }[];
+      allowOther: boolean;
+      state: 'pending' | 'answered' | 'expired';
+      answer?: string;
+      /** card = picked on the card (no chat bubble); chat = typed in the composer (has its own bubble). */
+      via?: 'card' | 'chat';
+    }
   | { kind: 'error'; message: string }
 );
 
@@ -37,7 +49,17 @@ export type PendingConfirmation = { runId: string; id: string; tool: string; sum
 
 const photoNote = (n: number) => `📷 ${n} photo${n === 1 ? '' : 's'} attached`;
 
-export const toHistory = (items: ChatItem[]): Msg[] => {
+/** A question card as the plain text the model sees in later turns. */
+const questionText = (q: Extract<ChatItem, { kind: 'question' }>) =>
+  [q.question, ...q.options.map((o) => `${o.key}. ${o.label}`)].join('\n');
+
+export const toHistory = (all: ChatItem[]): Msg[] => {
+  // Answered question cards become "assistant asked / user answered" so the context carries over.
+  const items: ChatItem[] = all.flatMap((i): ChatItem[] => {
+    if (i.kind !== 'question') return [i];
+    const asked: ChatItem = { kind: 'assistant', content: questionText(i) };
+    return i.state === 'answered' && i.via !== 'chat' && i.answer ? [asked, { kind: 'user', content: i.answer }] : [asked];
+  });
   const kept = items.filter(
     (i): i is Extract<ChatItem, { kind: 'user' | 'assistant' }> =>
       (i.kind === 'user' || i.kind === 'assistant') && (!!i.content || (i.kind === 'user' && !!i.photos?.length)),
@@ -70,6 +92,7 @@ export function nextStatus(prev: LiveStatus, ev: { type?: string; text?: unknown
     case 'tool_call':
     case 'plan':
     case 'pending_confirmation':
+    case 'question':
       return prev.streamingText ? { ...prev, streamingText: false } : prev;
     default:
       return prev;
@@ -108,6 +131,12 @@ export const getRun = (runId: string) => apiFetch<RunRecord>(`/v1/agent/runs/${r
 
 export const confirmAction = (runId: string, confirmationId: string, approve: boolean) =>
   apiFetch('/v1/agent/confirm', { method: 'POST', body: { runId, confirmationId, approve } });
+
+/** Answer a question card; the paused run continues with it. */
+export const answerQuestion = (runId: string, questionId: string, answer: string) =>
+  apiFetch<{ ok: boolean }>(`/v1/agent/runs/${runId}/answer`, { method: 'POST', body: { questionId, answer }, timeoutMs: 15_000 })
+    .then((r) => !!r?.ok)
+    .catch(() => false);
 
 export const cancelRun = (runId: string) => apiFetch(`/v1/agent/runs/${runId}/cancel`, { method: 'POST' });
 /** Hand a message to a run that is still working. False when the run already ended. */

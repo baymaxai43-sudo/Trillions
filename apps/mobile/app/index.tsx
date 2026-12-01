@@ -24,6 +24,7 @@ import type { Photo } from '../src/lib/images';
 import { MessageView } from '../src/components/MessageView';
 import { TopBar } from '../src/components/TopBar';
 import { ArtifactCard, ConfirmCard, ErrorCard } from '../src/components/AgentCards';
+import { QuestionCard } from '../src/components/QuestionCard';
 import { ConfirmSheet } from '../src/components/ConfirmSheet';
 import { ConnectCard } from '../src/components/ConnectCard';
 import { StatusPill } from '../src/components/StatusPill';
@@ -45,6 +46,7 @@ import {
   TERMINAL,
   toHistory,
   sendToRun,
+  answerQuestion,
 } from '../src/lib/agent';
 import { ensureTitle, getConversation, greeting, loadMessages } from '../src/lib/conversations';
 import { onOpenConversation } from '../src/lib/nav';
@@ -101,6 +103,8 @@ export default function Chat() {
   const pollTimer = useRef<ReturnType<typeof setTimeout>>();
   const pollStarted = useRef(0);
   const pendingRef = useRef<PendingConfirmation | null>(null);
+  /** Id of the question card the run is paused on, if any. */
+  const questionRef = useRef<string | null>(null);
   const reattaching = useRef(false);
   const phaseRef = useRef<Phase>('idle');
   const listRef = useRef<FlatList<ChatItem>>(null);
@@ -248,6 +252,35 @@ export default function Chat() {
           setItems((m) => m.map((i) => (i.kind === 'confirm' && i.id === ev.id ? { ...i, state: ev.approved ? 'approved' : 'declined' } : i)));
           setPending((p) => (p?.id === ev.id ? null : p));
           break;
+        case 'question':
+          setItems((m) =>
+            m.some((i) => i.kind === 'question' && i.id === ev.id)
+              ? m
+              : [
+                  ...m,
+                  mk({
+                    kind: 'question',
+                    id: String(ev.id),
+                    question: String(ev.question ?? ''),
+                    context: ev.context || undefined,
+                    options: Array.isArray(ev.options) ? ev.options : [],
+                    allowOther: ev.allowOther !== false,
+                    state: 'pending',
+                  }),
+                ],
+          );
+          questionRef.current = String(ev.id);
+          break;
+        case 'question_answered':
+          setItems((m) =>
+            m.map((i) =>
+              i.kind === 'question' && i.id === ev.id
+                ? { ...i, state: ev.answer ? 'answered' : 'expired', answer: ev.answer || undefined, via: i.via ?? 'chat' }
+                : i,
+            ),
+          );
+          if (questionRef.current === ev.id) questionRef.current = null;
+          break;
         case 'connect_request':
           setItems((m) => {
             const item = {
@@ -278,7 +311,12 @@ export default function Chat() {
           }
           // Drop any leftover plan/tool cards (e.g. from a re-attached run): steps
           // live in the StatusPill while running and on the server afterwards.
-          setItems((m) => m.filter((i) => i.kind !== 'plan' && i.kind !== 'tool'));
+          setItems((m) =>
+            m
+              .filter((i) => i.kind !== 'plan' && i.kind !== 'tool')
+              .map((i) => (i.kind === 'question' && i.state === 'pending' ? { ...i, state: 'expired' as const } : i)),
+          );
+          questionRef.current = null;
           setPending(null);
           finish();
           break;
@@ -300,7 +338,7 @@ export default function Chat() {
         const rec = await getRun(cur.id);
         if (run.current.done) return stopPolling();
         if (TERMINAL.includes(rec.status)) return applyRunRecord(rec);
-        if (rec.status === 'waiting_approval' && !pendingRef.current && !reattaching.current) {
+        if (rec.status === 'waiting_approval' && !pendingRef.current && !questionRef.current && !reattaching.current) {
           // Need the confirmation details: re-attach to the live stream.
           reattaching.current = true;
           stopRef.current?.();
@@ -551,7 +589,7 @@ export default function Chat() {
   const lastUserIdx = useMemo(() => items.map((i) => i.kind).lastIndexOf('user'), [items]);
   // The pill shows what the agent is doing; it steps aside while reply text is actively streaming.
   const showStatus = busy && (!live.streamingText || phase === 'polling');
-  const statusText = phase === 'waking' ? 'Waking up TRILLION' : phase === 'polling' ? 'Still working' : pending ? 'Waiting for your approval' : live.text;
+  const statusText = phase === 'waking' ? 'Waking up TRILLION' : phase === 'polling' ? 'Still working' : pending ? 'Waiting for your approval' : items.some((i) => i.kind === 'question' && i.state === 'pending') ? 'Waiting for your answer' : live.text;
 
   /** Logo mark only on the first assistant text after each user message. */
   const markKeys = useMemo(() => {
@@ -620,6 +658,22 @@ export default function Chat() {
               const t = `Connected ${label}. Continue.`;
               if (busy) pendingContinue.current = t;
               else send(t);
+            }}
+          />
+        );
+      case 'question':
+        return (
+          <QuestionCard
+            item={item}
+            onAnswer={async (answer) => {
+              const runId = run.current.id;
+              if (!runId) return false;
+              const ok = await answerQuestion(runId, item.id, answer);
+              if (ok) {
+                setItems((m) => m.map((i) => (i.kind === 'question' && i.id === item.id ? { ...i, state: 'answered', answer, via: 'card' } : i)));
+                if (questionRef.current === item.id) questionRef.current = null;
+              }
+              return ok;
             }}
           />
         );

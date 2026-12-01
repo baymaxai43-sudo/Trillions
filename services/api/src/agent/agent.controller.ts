@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { AgentConfirm, AgentEvent, AgentRequest } from '@trillion/shared';
+import { AgentConfirm, AgentAnswer, AgentEvent, AgentRequest } from '@trillion/shared';
 import { AuthedRequest, SupabaseAuthGuard } from '../auth/auth.guard';
 import { ConnectionsService } from '../connect/connections.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -59,6 +59,8 @@ export class AgentController {
       if (s.kind === 'tool_result') {
         send({ type: 'tool_call', id: s.id, name: s.tool, args: s.args ?? {}, depth: s.data?.depth ?? 0 });
         send({ type: 'tool_result', id: s.id, name: s.tool, ok: !!s.ok, summary: s.summary ?? '', depth: s.data?.depth ?? 0 });
+      } else if (s.kind === 'message' && (s.data?.event?.type === 'question' || s.data?.event?.type === 'question_answered')) {
+        send(s.data.event as AgentEvent);
       } else if (s.kind === 'message' && s.data?.event?.type === 'connect_request') {
         // Replays the paste card (it never held a secret) with the current connection state.
         const ev = s.data.event as Extract<AgentEvent, { type: 'connect_request' }>;
@@ -79,6 +81,19 @@ export class AgentController {
     const { runId, confirmationId, approve } = parsed.data;
     if (!this.runs.resolveConfirmation(runId, req.user.id, confirmationId, approve)) {
       throw new NotFoundException('That action is no longer waiting for approval.');
+    }
+    return { ok: true };
+  }
+
+  /** The user answered a question card: the paused run continues with the answer. */
+  @Post('runs/:id/answer')
+  async answer(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: AuthedRequest) {
+    const parsed = AgentAnswer.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const live = this.runs.get(id);
+    if (!live || live.ownerId !== req.user.id) throw new NotFoundException();
+    if (!(await this.runner.answer(id, req.user.id, parsed.data.questionId, parsed.data.answer))) {
+      throw new NotFoundException('That question is no longer waiting for an answer.');
     }
     return { ok: true };
   }

@@ -59,6 +59,12 @@ export const AgentConfirm = z.object({
 });
 export type AgentConfirm = z.infer<typeof AgentConfirm>;
 
+export const AgentAnswer = z.object({
+  questionId: z.string().min(1),
+  answer: z.string().trim().min(1).max(2000),
+});
+export type AgentAnswer = z.infer<typeof AgentAnswer>;
+
 export type PlanStepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 export interface PlanStep {
   title: string;
@@ -84,6 +90,9 @@ export type AgentEvent = { seq?: number; depth?: number } & (
   | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string }
   | { type: 'pending_confirmation'; id: string; tool: string; args: Record<string, unknown>; summary: string }
   | { type: 'confirmation_resolved'; id: string; approved: boolean }
+  /** The agent paused to ask the user something: choices A-D (optional) plus a free answer. */
+  | { type: 'question'; id: string; question: string; context?: string; options: { key: string; label: string; detail?: string }[]; allowOther: boolean; answer?: string }
+  | { type: 'question_answered'; id: string; answer: string }
   | { type: 'artifact'; name: string; url: string; mime: string; size: number; path: string; liveUrl?: string; deployStatus?: 'live' | 'deploying' }
   /** Ask the user to paste a token into a secure card (never into the chat). Carries no secrets. */
   | {
