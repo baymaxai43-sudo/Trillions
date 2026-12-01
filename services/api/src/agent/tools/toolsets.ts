@@ -5,9 +5,9 @@ import type { ToolDef } from './types';
  * instead of every tool (fewer input tokens, faster first token, better tool choice).
  * The model can load more groups itself with find_tools.
  */
-export type Toolset = 'core' | 'apps' | 'github' | 'github_more' | 'vercel' | 'render' | 'supabase' | 'netlify' | 'google' | 'web' | 'schedule' | 'files';
+export type Toolset = 'core' | 'apps' | 'github' | 'github_more' | 'vercel' | 'render' | 'supabase' | 'netlify' | 'google' | 'web' | 'schedule' | 'files' | 'image';
 
-export const TOOLSETS: Exclude<Toolset, 'core'>[] = ['apps', 'github', 'github_more', 'vercel', 'render', 'supabase', 'netlify', 'google', 'web', 'schedule', 'files'];
+export const TOOLSETS: Exclude<Toolset, 'core'>[] = ['apps', 'github', 'github_more', 'vercel', 'render', 'supabase', 'netlify', 'google', 'web', 'schedule', 'files', 'image'];
 
 export const TOOLSET_INFO: Record<Exclude<Toolset, 'core'>, string> = {
   apps: 'Everyday and work apps via one gateway: Gmail, Google Calendar/Drive/Docs/Sheets, Outlook, Slack, Discord, Notion, Linear, Jira, Trello, Asana, Figma, Sentry, Stripe, X, LinkedIn, YouTube, Spotify, Dropbox, Zoom and 1,000+ more',
@@ -21,6 +21,7 @@ export const TOOLSET_INFO: Record<Exclude<Toolset, 'core'>, string> = {
   web: 'Web: search the internet, read web pages',
   schedule: 'Schedules: create, list or cancel scheduled tasks and reminders',
   files: 'Files: create downloadable files, publish a website, run code',
+  image: 'Images: generate pictures, art, logos, posters and wallpapers from a description',
 };
 
 const CORE = new Set(['get_time', 'remember', 'recall', 'forget', 'show_summary', 'react_to_message', 'request_connection', 'spawn_subtask']);
@@ -43,6 +44,7 @@ export function toolsetOf(t: ToolDef): Toolset {
   if (SCHEDULE.has(t.name)) return 'schedule';
   if (WEB.has(t.name)) return 'web';
   if (FILES.has(t.name)) return 'files';
+  if (t.name === 'generate_image') return 'image';
   return 'core';
 }
 
@@ -57,6 +59,7 @@ const RULES: [Exclude<Toolset, 'core'>, RegExp][] = [
   ['apps', /\b(gmail|e-?mails?|inbox|outlook|calendar|meetings?|events?|schedule a call|google (drive|docs?|sheets?|slides|meet)|drive|docs?|sheets?|spreadsheet|slack|discord|telegram|whatsapp|notion|linear|jira|trello|asana|clickup|monday|figma|sentry|stripe|paypal|hubspot|salesforce|twitter|tweet|x\.com|linkedin|youtube|spotify|dropbox|zoom|airtable|calendly|todoist|reddit|instagram|facebook|shopify|mailchimp|intercom|zendesk|apps?|connect(ed)? (my )?\w+)\b/i],
   ['web', /(https?:\/\/|www\.)|\b(search|google it|look (it )?up|latest|newest|news|today'?s?|current(ly)?|right now|this (week|month|year)|price|cost of|weather|docs? for|documentation|who is|who won|score)\b/i],
   ['schedule', /\b(remind( me)?|reminders?|schedul(e|ed|es|ing)|every (day|morning|night|week|hour|\d+)|daily|weekly|tomorrow at|cron|recurring)\b/i],
+  ['image', /\b(images?|pictures?|pics?|draw(ing)?|sketch|illustrat(e|ion)|logos?|posters?|wallpapers?|artwork|art|paint(ing)?|render (a|an|me)|generate (a|an|me)|flyers?|thumbnails?|avatar|icon|banner|meme)\b/i],
   ['files', /\b(files?|documents?|pdf|csv|spreadsheet|html|web ?page|website|landing page|publish|run (this |the )?code|python script|js script)\b/i],
 ];
 

@@ -28,6 +28,11 @@ services:
         sync: false
       - key: GEMINI_API_KEYS
         sync: false
+      # Image generation (Cloudflare Workers AI, FLUX schnell). Optional: without them the keyless Pollinations fallback is used.
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_AI_TOKEN
+        sync: false
       # GitHub → Vercel preview pipeline (publish_website): a server-side PAT
       # with `repo` scope. Never commit a value here; set it in the dashboard.
       - key: PREVIEW_GITHUB_TOKEN

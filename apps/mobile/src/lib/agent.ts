@@ -12,7 +12,7 @@ export type ChatItem = { key?: string } & (
   | { kind: 'assistant'; content: string }
   | { kind: 'plan'; steps: PlanStep[] }
   | { kind: 'tool'; id: string; name: string; args: Record<string, unknown>; status: 'running' | 'ok' | 'error'; summary?: string; depth: number }
-  | { kind: 'artifact'; name: string; url: string; mime: string; size: number; liveUrl?: string; deployStatus?: 'live' | 'deploying' }
+  | { kind: 'artifact'; name: string; url: string; mime: string; size: number; liveUrl?: string; deployStatus?: 'live' | 'deploying'; prompt?: string; seed?: number; width?: number; height?: number }
   | { kind: 'confirm'; id: string; tool: string; summary: string; args: Record<string, unknown>; state: 'pending' | 'approved' | 'declined' }
   | {
       kind: 'connect';

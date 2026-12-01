@@ -65,7 +65,7 @@ const FIND_TOOLS_SPEC: ToolSpec = {
 };
 /** Words that mean the user wants something done: never short-circuit those as small talk. */
 const ACTION_WORDS =
-  /\b(fix|build|deploy|push|create|make|check|find|search|look|write|run|open|add|delete|remove|update|merge|commit|show|send|schedule|remind|connect|can|could|would|will|please|pls|help|tell|what|why|how to|explain)\b/i;
+  /\b(fix|build|deploy|push|create|make|check|find|search|look|write|run|open|add|delete|remove|update|merge|commit|show|send|schedule|remind|connect|can|could|would|will|please|pls|help|tell|what|why|how to|explain|draw|generate|design|paint|imagine)\b/i;
 /** Obvious small talk: skip the router call entirely. */
 const SMALL_TALK =
   /^\s*(hi+|hey+|hello+|yo+|sup|wassup|what'?s up|gm|gn|good (morning|afternoon|evening|night)|how are you|how far|thanks?( you| bro| man)?|thank u|ty|ok(ay)?|alright|cool|nice|great|dope|lol+|lmao|haha+|wow|bye|see you|later|👍|🙏|❤️|🔥)\b[\s!.?,a-z'🔥❤️🙏👍😂]*$/i;
@@ -417,6 +417,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
         '- Explain trade-offs and risks briefly; prefer the simplest change that solves the real problem; match the existing code style.',
         '- Verify after acting: check CI (github_list_workflow_runs, github_get_run_logs) or deploy status/logs (Vercel, Render, Netlify) and report the outcome honestly.',
         '- Websites: when the user asks for a website, web page or landing page, use publish_website — it returns a live public URL. create_file is for downloadable files (documents, code, data), never for websites.',
+        '- Images: when the user asks you to make, draw or design a picture, logo, poster, wallpaper or art, call generate_image with a rich visual prompt you write yourself. The image shows inline, so never paste its link. If a detail that changes the result is missing (style, or what it is for), ask once with ask_user; otherwise just make it. For tweaks ("make it brighter"), call again with an edited prompt and the same seed.',
         '- You run on autopilot. Only important actions pause for the user\'s approval: pushing code (commits, file writes), merging PRs, deploys and publishing, restarts, write SQL, sending email. The system asks automatically; describe the action precisely. Everything else (branches, PRs, issues, comments, schedules, memories) you just do, without asking in chat.',
         '- Never print, log, commit or echo secrets, tokens or env var values.',
       ].join('\n'),

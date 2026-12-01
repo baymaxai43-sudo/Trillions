@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Alert, LayoutAnimation, Modal, Platform, Pressable, StyleSheet, Text, UIManager, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, LayoutAnimation, Modal, Platform, Pressable, StyleSheet, Text, UIManager, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import * as FileSystem from 'expo-file-system';
@@ -81,6 +81,79 @@ export function ToolCard({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }
  * viewer has a Download button that saves the file and opens the share sheet.
  */
 export function ArtifactCard({ item }: { item: Extract<ChatItem, { kind: 'artifact' }> }) {
+  if (item.mime.startsWith('image/') && item.url) return <ImageCard item={item} />;
+  return <FileCard item={item} />;
+}
+
+/** Download a signed URL to the cache and open the share sheet (Save to Photos/Files, WhatsApp...). */
+async function shareFile(url: string, name: string) {
+  const dir = FileSystem.cacheDirectory;
+  if (!dir) throw new Error('No local storage available.');
+  const res = await FileSystem.downloadAsync(url, `${dir}${name.replace(/[^A-Za-z0-9._-]/g, '_')}`);
+  if (res.status !== 200) throw new Error(`Download failed (${res.status}).`);
+  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(res.uri);
+  else Alert.alert('Saved', `File saved to ${res.uri}`);
+}
+
+/** Generated image: shown inline at its real aspect ratio; tap for full screen with Save/Share. */
+function ImageCard({ item }: { item: Extract<ChatItem, { kind: 'artifact' }> }) {
+  const [ratio, setRatio] = useState(item.width && item.height ? item.width / item.height : 1);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const share = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await shareFile(item.url, item.name); }
+    catch (e) { Alert.alert('Could not save', (e as Error).message || 'Try again.'); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <Pressable onPress={() => !failed && setOpen(true)} style={({ pressed }) => [s.imgCard, ratio < 0.9 && s.imgCardTall, pressed && s.pressed]} accessibilityLabel="Open image">
+        <View style={[s.imgFrame, { aspectRatio: ratio }]}>
+          {!failed && (
+            <Image
+              source={{ uri: item.url }}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+              onLoad={(e) => { const { width, height } = e.nativeEvent.source; if (width && height) setRatio(width / height); setLoading(false); }}
+              onError={() => { setFailed(true); setLoading(false); }}
+            />
+          )}
+          {loading && <View style={s.imgLoading}><ActivityIndicator color={colors.accent} /></View>}
+          {failed && <View style={s.imgLoading}><Ionicons name="image-outline" size={26} color={colors.textMuted} /><Text style={s.meta}>Image link expired</Text></View>}
+        </View>
+        <View style={s.imgBar}>
+          <Text style={[s.meta, s.flex]} numberOfLines={1}>{item.prompt ?? item.name}</Text>
+          <Pressable onPress={share} disabled={busy || failed} hitSlop={8} accessibilityLabel="Save or share image" style={({ pressed }) => pressed && s.pressed}>
+            {busy ? <ActivityIndicator size="small" color={colors.text} /> : <Ionicons name="share-outline" size={18} color={colors.accentDark} />}
+          </Pressable>
+        </View>
+      </Pressable>
+      <Modal visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
+        <SafeAreaView style={s.imgViewer} edges={['top', 'bottom']}>
+          <View style={s.viewerHead}>
+            <Pressable onPress={() => setOpen(false)} hitSlop={8} accessibilityLabel="Close image" style={({ pressed }) => pressed && s.pressed}>
+              <Ionicons name="close" size={26} color="#fff" />
+            </Pressable>
+            <View style={s.flex} />
+            <Pressable onPress={share} disabled={busy} hitSlop={8} accessibilityLabel="Save or share image" style={({ pressed }) => [s.downloadBtn, pressed && s.pressed]}>
+              {busy ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="download-outline" size={20} color="#fff" />}
+              <Text style={[s.downloadText, { color: '#fff' }]}>Save</Text>
+            </Pressable>
+          </View>
+          <Image source={{ uri: item.url }} style={s.flex} resizeMode="contain" />
+        </SafeAreaView>
+      </Modal>
+    </>
+  );
+}
+
+function FileCard({ item }: { item: Extract<ChatItem, { kind: 'artifact' }> }) {
   const ext = item.name.split('.').pop()?.toUpperCase() ?? 'FILE';
   const isHtml = /\.html?$/i.test(item.name) || item.mime.startsWith('text/html');
   // Live published URL wins; the signed URL is only the download fallback.
@@ -98,13 +171,7 @@ export function ArtifactCard({ item }: { item: Extract<ChatItem, { kind: 'artifa
     if (!item.url || downloading) return;
     setDownloading(true);
     try {
-      const dir = FileSystem.cacheDirectory;
-      if (!dir) throw new Error('No local storage available.');
-      const target = `${dir}${item.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
-      const res = await FileSystem.downloadAsync(item.url, target);
-      if (res.status !== 200) throw new Error(`Download failed (${res.status}).`);
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(res.uri);
-      else Alert.alert('Saved', `File saved to ${res.uri}`);
+      await shareFile(item.url, item.name);
     } catch (e) {
       Alert.alert('Download failed', (e as Error).message || 'Could not download this file.');
     } finally {
@@ -198,6 +265,12 @@ const s = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4, marginHorizontal: 4 },
   spinner: { transform: [{ scale: 0.7 }], width: 16, height: 16 },
   artifact: { flexDirection: 'row', alignItems: 'center', gap: space(1.5) },
+  imgCard: { marginVertical: 5, marginRight: '14%', borderRadius: radius.card, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth * 2, borderColor: colors.glassLine, backgroundColor: colors.cardStrong },
+  imgCardTall: { width: '64%', marginRight: 0 },
+  imgFrame: { width: '100%', backgroundColor: '#EEF1F5' },
+  imgLoading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  imgBar: { flexDirection: 'row', alignItems: 'center', gap: space(1), paddingHorizontal: space(1.5), paddingVertical: space(1) },
+  imgViewer: { flex: 1, backgroundColor: '#000' },
   viewerSafe: { flex: 1, backgroundColor: '#fff' },
   viewerHead: { flexDirection: 'row', alignItems: 'center', gap: space(1), paddingHorizontal: space(1.5), paddingVertical: space(1) },
   viewerTitle: { flex: 1, ...type.secondary, fontSize: 15, color: colors.text, fontWeight: '600' },

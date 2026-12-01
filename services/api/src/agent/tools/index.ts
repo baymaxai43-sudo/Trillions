@@ -9,6 +9,7 @@ import { renderMoreTools } from './render-more';
 import { supabaseMoreTools } from './supabase-more';
 import { vercelMoreTools } from './vercel-more';
 import { googleTools } from './google';
+import { generateImage } from './image';
 import { netlifyTools } from './netlify';
 import { publishWebsite } from './publish';
 import { renderTools } from './render';
@@ -18,7 +19,7 @@ import { vercelTools } from './vercel';
 import { fetchUrl, webExtract, webSearch } from './web';
 
 export const ALL_TOOLS: ToolDef[] = [
-  getTime, remember, recall, forget, fetchUrl, webSearch, webExtract, createFile, publishWebsite, spawnSubtask,
+  getTime, remember, recall, forget, fetchUrl, webSearch, webExtract, createFile, generateImage, publishWebsite, spawnSubtask,
   scheduleTask, listScheduledTasks, cancelScheduledTask, runCode, requestConnection, showSummary, reactToMessage,
   ...githubTools, ...githubMoreTools, ...composioTools, ...vercelTools, ...vercelMoreTools, ...renderTools, ...renderMoreTools, ...supabaseTools, ...supabaseMoreTools, ...netlifyTools, ...netlifyMoreTools, ...googleTools,
 ];

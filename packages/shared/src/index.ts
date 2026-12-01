@@ -93,7 +93,7 @@ export type AgentEvent = { seq?: number; depth?: number } & (
   /** The agent paused to ask the user something: choices A-D (optional) plus a free answer. */
   | { type: 'question'; id: string; question: string; context?: string; options: { key: string; label: string; detail?: string }[]; allowOther: boolean; answer?: string }
   | { type: 'question_answered'; id: string; answer: string }
-  | { type: 'artifact'; name: string; url: string; mime: string; size: number; path: string; liveUrl?: string; deployStatus?: 'live' | 'deploying' }
+  | { type: 'artifact'; name: string; url: string; mime: string; size: number; path: string; liveUrl?: string; deployStatus?: 'live' | 'deploying'; prompt?: string; seed?: number; width?: number; height?: number }
   /** Ask the user to paste a token into a secure card (never into the chat). Carries no secrets. */
   | {
       type: 'connect_request';
