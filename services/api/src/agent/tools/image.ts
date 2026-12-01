@@ -55,7 +55,8 @@ export const generateImage: ToolDef = {
   progress: () => 'Generating your image',
   description:
     'Generate an image from a text description (art, illustrations, logos, posters, wallpapers, product shots, memes). ' +
-    'Write the prompt yourself in English as a rich visual description: subject, setting, style, lighting, colours, composition, mood. ' +
+    'Never pass the user\'s words straight through: write the prompt yourself in English as a rich visual description (subject, setting, style, lighting, colours, composition, mood), adding the context their request leaves out. ' +
+    'If the request is too vague to guess well (no clear subject, or a logo/flyer with no name, text or purpose), call ask_user with options first. ' +
     'The image is shown to the user inline in the chat, so do not paste its link. To change an image, call again with an edited prompt (same seed keeps it similar).',
   parameters: obj(
     {
