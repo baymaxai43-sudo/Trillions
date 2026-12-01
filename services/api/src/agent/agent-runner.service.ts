@@ -71,6 +71,10 @@ const SMALL_TALK =
   /^\s*(hi+|hey+|hello+|yo+|sup|wassup|what'?s up|gm|gn|good (morning|afternoon|evening|night)|how are you|how far|thanks?( you| bro| man)?|thank u|ty|ok(ay)?|alright|cool|nice|great|dope|lol+|lmao|haha+|wow|bye|see you|later|👍|🙏|❤️|🔥)\b[\s!.?,a-z'🔥❤️🙏👍😂]*$/i;
 
 const DEFAULT_STEPS = Number(process.env.AGENT_MAX_STEPS ?? 12);
+/** Multi-step tasks (plan + tools) get a bigger budget so long jobs finish instead of stopping halfway. */
+const TASK_STEPS = Number(process.env.AGENT_TASK_STEPS ?? 25);
+/** How many steps before the limit the agent is told to start wrapping up. */
+const WRAP_WARN = 3;
 const CONFIRM_TIMEOUT_MS = 30 * 60_000;
 const MAX_ACTIVE_PER_USER = 3;
 const MAX_ACTIVE_TOTAL = Number(process.env.AGENT_MAX_ACTIVE ?? 20);
@@ -441,6 +445,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     // Pick the mode and the tool groups with rules: no extra model call before the answer.
     this.progress(o, 'Thinking');
     if (o.depth === 0) o.mode = this.pickMode(o);
+    if (o.depth === 0 && o.mode === 'task') o.maxSteps = Math.max(o.maxSteps, TASK_STEPS);
     // Chat sees only core tools; everything else sees core + the groups the request names.
     let chatOnly = o.depth === 0 && o.mode === 'chat';
     if (!o.toolsets) o.toolsets = chatOnly ? new Set<Toolset>(['core']) : this.toolsetsFor(o);
@@ -485,6 +490,15 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
               'if it is a new request, handle it too (after the current one unless it is urgent); if it asks you to stop or cancel, stop and say so briefly. Do not restart work already done.]',
           });
         }
+      }
+      // Close to the limit: tell the model once, so it lands the work instead of being cut off mid-task.
+      if (step > 0 && o.maxSteps > WRAP_WARN * 2 && step === o.maxSteps - WRAP_WARN) {
+        messages.push({
+          role: 'user',
+          content:
+            `(system) ${WRAP_WARN} steps left in this run. Finish the most important remaining part now and then give your final answer. ` +
+            'If something will not fit, do not start it: say clearly what is done and what is left so the user can ask you to continue.',
+        });
       }
       // A connection was saved or removed mid-run (e.g. via the paste card): refresh the tool list.
       const v = this.connVersion.get(o.userId) ?? 0;
