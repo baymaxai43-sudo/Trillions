@@ -92,6 +92,8 @@ export default function Chat() {
   const pendingContinue = useRef<string | null>(null);
   /** Like pendingContinue, but its bubble is already on screen (a mid-run message the run missed). */
   const pendingShown = useRef(false);
+  /** Photos sent mid-run that the run missed: they go with the next turn. */
+  const pendingPhotos = useRef<Photo[] | undefined>();
 
   const conv = useRef<string | undefined>();
   const model = useRef('auto');
@@ -461,36 +463,40 @@ export default function Chat() {
     if (busy || !pendingContinue.current) return;
     const t = pendingContinue.current;
     pendingContinue.current = null;
+    const ps = pendingPhotos.current;
+    pendingPhotos.current = undefined;
     if (pendingShown.current) {
       pendingShown.current = false;
-      start(toHistory(items));
-    } else send(t);
+      start(toHistory(items), ps);
+    } else send(t, ps);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
 
   const send = (text: string, photos?: Photo[]) => {
     if (busy) {
-      // Typed while TRILLION is working: it joins the running task instead of waiting.
+      // Typed (or a photo sent) while TRILLION is working: it joins the running task instead of waiting.
       const t = text.trim();
-      if (!t || photos?.length) return;
-      setItems((prev) => [...prev, mk({ kind: 'user', content: t })]);
+      const ps = photos?.length ? photos : undefined;
+      if (!t && !ps) return;
+      setItems((prev) => [...prev, mk({ kind: 'user', content: t, ...(ps ? { photos: ps.map((p) => p.uri) } : {}) })]);
       // A plain "stop" stops right away (there is no stop button any more).
-      if (/^(stop|cancel|abort|stop it|wait stop|hold on)[.!]*$/i.test(t)) {
+      if (!ps && /^(stop|cancel|abort|stop it|wait stop|hold on)[.!]*$/i.test(t)) {
         stop();
         return;
       }
+      const missed = () => {
+        pendingContinue.current = t || '📷';
+        pendingPhotos.current = ps;
+        pendingShown.current = true;
+      };
       const id = run.current.id;
       if (!id) {
-        pendingContinue.current = t;
-        pendingShown.current = true;
+        missed();
         return;
       }
-      void sendToRun(id, t).then((ok) => {
-        // The run finished just before it arrived: start a new turn with it as soon as we're idle.
-        if (!ok) {
-          pendingContinue.current = t;
-          pendingShown.current = true;
-        }
+      // The run finished just before it arrived: start a new turn with it as soon as we're idle.
+      void sendToRun(id, t, ps).then((ok) => {
+        if (!ok) missed();
       });
       return;
     }

@@ -70,6 +70,17 @@ const ACTION_WORDS =
 const SMALL_TALK =
   /^\s*(hi+|hey+|hello+|yo+|sup|wassup|what'?s up|gm|gn|good (morning|afternoon|evening|night)|how are you|how far|thanks?( you| bro| man)?|thank u|ty|ok(ay)?|alright|cool|nice|great|dope|lol+|lmao|haha+|wow|bye|see you|later|👍|🙏|❤️|🔥)\b[\s!.?,a-z'🔥❤️🙏👍😂]*$/i;
 
+/** Photos are never stored; the saved message notes them so history knows they were there. */
+const withPhotoNote = (text: string, n: number) => (n ? `${text}${text ? '\n\n' : ''}📷 ${n} photo${n === 1 ? '' : 's'} attached` : text);
+
+/** How to treat photos that arrive while a task is already running. */
+const MID_RUN_PHOTO_RULES =
+  'Photo(s) arrived while you were working. Look at them carefully and read every visible detail (text, numbers, UI, errors, objects) before deciding anything. Then think like a careful agent:\n' +
+  '1. If the photo clearly belongs to the current task and the message says how to use it (e.g. "use this logo", "this is the error"), just use it and keep going.\n' +
+  '2. If it fits the current task but how to use it is unclear, call ask_user now: one short question naming what you see, with 2-4 concrete options for using it in THIS task (e.g. A Use it as the design reference, B Put it in the project as an asset, C Fix the problem it shows, D Just keep it for context), and allow their own answer.\n' +
+  '3. If it does not match the current task, do not derail: finish the current task first. Then, before your final answer, call ask_user: say in a few words what the photo shows and ask what it was for, with options like A Start a new task with it, B Add it to what you just did, C Sent by mistake, ignore it.\n' +
+  'Never guess a use that does not add up, and never ignore the photo silently.';
+
 const DEFAULT_STEPS = Number(process.env.AGENT_MAX_STEPS ?? 12);
 /** Multi-step tasks (plan + tools) get a bigger budget so long jobs finish instead of stopping halfway. */
 const TASK_STEPS = Number(process.env.AGENT_TASK_STEPS ?? 25);
@@ -195,7 +206,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     }
     const n = input.images?.length ?? 0;
     // Photos are not stored; the saved message notes them so history (and later turns) know they were there.
-    const saved = n ? `${goal}${goal ? '\n\n' : ''}📷 ${n} photo${n === 1 ? '' : 's'} attached` : goal;
+    const saved = withPhotoNote(goal, n);
     await this.db.from('messages').insert({ conversation_id: conversationId, owner_id: input.userId, role: 'user', content: saved });
 
     const { data: run, error } = await this.db
@@ -337,21 +348,25 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
   // ---- Planner --------------------------------------------------------------------
 
   /** A message the user sent while this run is working: saved to the chat and handed to the loop. */
-  async steer(runId: string, userId: string, text: string): Promise<boolean> {
-    // A question card is open: a typed reply answers it.
+  async steer(runId: string, userId: string, text: string, images?: { mime: string; data: string }[]): Promise<boolean> {
+    const n = images?.length ?? 0;
     const q = this.runs.pendingQuestion(runId);
-    if (q) return this.answer(runId, userId, q, text);
-    if (!this.runs.pushMessage(runId, text)) return false;
+    if (q) {
+      // A question card is open: a typed reply answers it. Photos ride along into the run's next step.
+      if (n && !this.runs.pushMessage(runId, text, images)) return false;
+      return this.answer(runId, userId, q, text || `(sent ${n === 1 ? 'a photo' : `${n} photos`} instead of answering; see the photo)`, n);
+    }
+    if (!this.runs.pushMessage(runId, text, images)) return false;
     const conv = this.runConv.get(runId);
-    if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: text });
+    if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: withPhotoNote(text, n) });
     return true;
   }
 
   /** The user answered a question card (or typed while one was open): resume the paused run. */
-  async answer(runId: string, userId: string, questionId: string, text: string): Promise<boolean> {
+  async answer(runId: string, userId: string, questionId: string, text: string, photos = 0): Promise<boolean> {
     if (!this.runs.answerQuestion(runId, userId, questionId, text)) return false;
     const conv = this.runConv.get(runId);
-    if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: text });
+    if (conv) await this.db.from('messages').insert({ conversation_id: conv, owner_id: userId, role: 'user', content: photos ? withPhotoNote(text.startsWith('(sent ') ? '' : text, photos) : text });
     return true;
   }
 
@@ -404,7 +419,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
       IDENTITY_RULES,
       `Current time: ${now} (Africa/Lagos).`,
       o.depth === 0 && o.images?.length
-        ? `The user attached ${o.images.length} photo(s) to this message. Look at them carefully and answer from what you actually see; say so if something is unclear or unreadable.`
+        ? `The user attached ${o.images.length} photo(s). Look at them carefully and read every visible detail before acting; answer from what you actually see and say so if something is unclear or unreadable. If what they asked and the photo do not add up, or how to use it is unclear, ask with ask_user (2-4 options) instead of guessing.`
         : '',
       o.depth === 0 ? 'Earlier messages marked "📷 … attached" had photos you can no longer see. If the user asks about one of those, ask them to send it again.' : '',
       o.depth === 0 && o.mode === 'chat'
@@ -519,6 +534,10 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
     const messages: AgentMessage[] = [{ role: 'system', content: await this.systemPrompt(o) }, ...o.history, { role: 'user', content: userTurn }];
     let finalText = '';
     let nudged = false;
+    // Photos sent mid-run: vision models answer slower, so wait longer for their first token.
+    let midPhotos = false;
+    // A mid-run photo the model has not asked about yet: checked once before the final answer.
+    let photoUnresolved = false;
     // Tapback on the user's message: emitted live and saved as a hidden marker at the top of the reply.
     let reaction = '';
     const withReaction = (t: string) => (reaction ? `${reaction}\n${t}` : t);
@@ -533,14 +552,23 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
             chatOnly = false;
             o.mode = 'tools';
           }
-          for (const t of inbox) for (const set of pickToolsets(t)) o.toolsets?.add(set);
+          for (const m of inbox) for (const set of pickToolsets(m.text)) o.toolsets?.add(set);
           ({ tools, byName, specs } = this.buildTools(o));
+          const photos = inbox.flatMap((m) => m.images ?? []).slice(0, 4);
+          const said = inbox.map((m) => m.text || (m.images?.length ? '(photo only, no text)' : '')).filter(Boolean).join('\n\n');
+          const note =
+            '[Sent while you were working. Read it as part of this conversation: if it corrects or adds to the current task, adapt and keep going; ' +
+            'if it is a new request, handle it too (after the current one unless it is urgent); if it asks you to stop or cancel, stop and say so briefly. Do not restart work already done.]';
           messages.push({
             role: 'user',
-            content:
-              `${inbox.join('\n\n')}\n\n[Sent while you were working. Read it as part of this conversation: if it corrects or adds to the current task, adapt and keep going; ` +
-              'if it is a new request, handle it too (after the current one unless it is urgent); if it asks you to stop or cancel, stop and say so briefly. Do not restart work already done.]',
+            content: photos.length
+              ? [
+                  { type: 'text', text: `${said}\n\n${note}\n\n${MID_RUN_PHOTO_RULES}` },
+                  ...photos.map((im): ContentPart => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.data}` } })),
+                ]
+              : `${said}\n\n${note}`,
           });
+          if (photos.length) midPhotos = photoUnresolved = true;
         }
       }
       // Close to the limit: tell the model once, so it lands the work instead of being cut off mid-task.
@@ -572,7 +600,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
         turnText += t;
         if (o.depth === 0) this.emit(o.runId, { type: 'delta', text: t });
       };
-      for await (const ev of routeToolTurn({ model: o.model, messages, tools: withPlanTools(), signal: o.signal, effort: effort(), firstChunkTimeoutMs: o.images?.length ? 30_000 : o.mode === 'task' ? 45_000 : 20_000 }, this.pool)) {
+      for await (const ev of routeToolTurn({ model: o.model, messages, tools: withPlanTools(), signal: o.signal, effort: effort(), firstChunkTimeoutMs: o.images?.length || midPhotos ? 30_000 : o.mode === 'task' ? 45_000 : 20_000 }, this.pool)) {
         if (ev.type === 'meta') this.track(o.runId, { model: ev.model, provider: ev.provider });
         else if (ev.type === 'delta') show(filter.push(ev.text));
         else if (ev.type === 'usage') this.track(o.runId, ev);
@@ -589,6 +617,22 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
             role: 'user',
             content: '(system) Your last reply was tool-call text, which the user cannot see. Call tools through the tool API, or answer the user in plain Markdown.',
           });
+          continue;
+        }
+        // A photo arrived mid-run and was never asked about: one check before finishing (it may have been unrelated).
+        if (o.depth === 0 && photoUnresolved && step < o.maxSteps - 1) {
+          photoUnresolved = false;
+          messages.push({ role: 'assistant', content: turnText || '(done)' });
+          messages.push({
+            role: 'user',
+            content:
+              '(system) Before you finish: the user sent photo(s) during this task. If your work above already used them as they intended, reply with an empty message (no text at all), since the user already has your answer. ' +
+              'If you did not use them, or it is unclear what they were for, call ask_user now: say in a few words what the photo shows and ask what it was for (e.g. A Start a new task with it, B Add it to what you just did, C Sent by mistake, ignore it).',
+          });
+          if (turnText) {
+            this.emit(o.runId, { type: 'delta', text: '\n\n' });
+            finalText += '\n\n';
+          }
           continue;
         }
         // The user typed something while this answer was being written: answer that too before finishing.
@@ -656,6 +700,7 @@ export class AgentRunner implements OnModuleInit, OnModuleDestroy {
           continue;
         }
         if (call.name === 'ask_user') {
+          photoUnresolved = false;
           messages.push({ role: 'tool', tool_call_id: call.id, content: await this.askUser(o, args) });
           continue;
         }

@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { AgentConfirm, AgentAnswer, AgentEvent, AgentRequest } from '@trillion/shared';
+import { AgentConfirm, AgentAnswer, AgentSteer, AgentEvent, AgentRequest } from '@trillion/shared';
 import { AuthedRequest, SupabaseAuthGuard } from '../auth/auth.guard';
 import { ConnectionsService } from '../connect/connections.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -100,12 +100,13 @@ export class AgentController {
 
   /** The user typed while TRILLION was working: hand it to the running task instead of waiting. */
   @Post('runs/:id/message')
-  async message(@Param('id', ParseUUIDPipe) id: string, @Body() body: { text?: string }, @Req() req: AuthedRequest) {
+  async message(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: AuthedRequest) {
     const live = this.runs.get(id);
     if (!live || live.ownerId !== req.user.id) throw new NotFoundException();
-    const text = String(body?.text ?? '').trim().slice(0, 8000);
-    if (!text) return { ok: false };
-    return { ok: await this.runner.steer(id, req.user.id, text) };
+    const parsed = AgentSteer.safeParse(body);
+    if (!parsed.success) return { ok: false };
+    const text = (parsed.data.text ?? '').trim();
+    return { ok: await this.runner.steer(id, req.user.id, text, parsed.data.images) };
   }
 
   @Post('runs/:id/cancel')

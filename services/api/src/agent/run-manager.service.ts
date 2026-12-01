@@ -1,6 +1,9 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import type { AgentEvent } from '@trillion/shared';
 
+/** A message the user sent while a run was working: text and/or photos (base64, never stored). */
+export type InboxMessage = { text: string; images?: { mime: string; data: string }[] };
+
 type Listener = (ev: AgentEvent) => void;
 
 interface LiveRun {
@@ -12,7 +15,7 @@ interface LiveRun {
   abort: AbortController;
   pending: Map<string, (approve: boolean) => void>;
   /** Messages the user sent while this run was working; the loop picks them up at its next step. */
-  inbox: string[];
+  inbox: InboxMessage[];
   finishedAt?: number;
 }
 
@@ -88,10 +91,10 @@ export class RunManager implements OnModuleDestroy {
   }
 
   /** Queue a message for a running run. False when the run is gone or finished. */
-  pushMessage(id: string, text: string): boolean {
+  pushMessage(id: string, text: string, images?: InboxMessage['images']): boolean {
     const run = this.runs.get(id);
     if (!run || run.finishedAt) return false;
-    run.inbox.push(text);
+    run.inbox.push({ text, ...(images?.length ? { images } : {}) });
     return true;
   }
 
@@ -100,7 +103,7 @@ export class RunManager implements OnModuleDestroy {
   }
 
   /** Take every queued message (oldest first). */
-  drainMessages(id: string): string[] {
+  drainMessages(id: string): InboxMessage[] {
     const run = this.runs.get(id);
     if (!run || !run.inbox.length) return [];
     return run.inbox.splice(0, run.inbox.length);

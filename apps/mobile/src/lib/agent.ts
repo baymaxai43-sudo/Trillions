@@ -140,8 +140,12 @@ export const answerQuestion = (runId: string, questionId: string, answer: string
 
 export const cancelRun = (runId: string) => apiFetch(`/v1/agent/runs/${runId}/cancel`, { method: 'POST' });
 /** Hand a message to a run that is still working. False when the run already ended. */
-export const sendToRun = (runId: string, text: string) =>
-  apiFetch<{ ok: boolean }>(`/v1/agent/runs/${runId}/message`, { method: 'POST', body: { text }, timeoutMs: 15_000 })
+export const sendToRun = (runId: string, text: string, photos?: { mime: string; data: string }[]) =>
+  apiFetch<{ ok: boolean }>(`/v1/agent/runs/${runId}/message`, {
+    method: 'POST',
+    body: photos?.length ? { text, images: photos.map((p) => ({ mime: p.mime, data: p.data })) } : { text },
+    timeoutMs: photos?.length ? 60_000 : 15_000,
+  })
     .then((r) => !!r?.ok)
     .catch(() => false);
 

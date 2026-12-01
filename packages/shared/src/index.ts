@@ -52,6 +52,18 @@ export const AgentRequest = z.object({
 });
 export type AgentRequest = z.infer<typeof AgentRequest>;
 
+/** A message typed (and/or photos attached) while a run is still working. */
+export const AgentSteer = z
+  .object({
+    text: z.string().max(8000).optional(),
+    images: z
+      .array(z.object({ mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/heic']), data: z.string().min(16).max(7_000_000) }))
+      .max(4)
+      .optional(),
+  })
+  .refine((b) => !!b.text?.trim() || !!b.images?.length, { message: 'Send text or a photo' });
+export type AgentSteer = z.infer<typeof AgentSteer>;
+
 export const AgentConfirm = z.object({
   runId: z.string().uuid(),
   confirmationId: z.string().min(1),
