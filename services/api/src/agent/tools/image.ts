@@ -3,7 +3,7 @@ import { int, obj, str, strEnum, ToolDef } from './types';
 /**
  * Image generation. Cloudflare Workers AI (FLUX.1 schnell, free daily quota) when
  * CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_AI_TOKEN are set; otherwise, or if it fails,
- * the keyless Pollinations classic endpoint (about one image per 45 s per server IP).
+ * Pollinations: keyed API with POLLINATIONS_API_KEY, else the keyless classic endpoint (about one image per 45 s per IP).
  * The image is saved to the user's private artifacts and shown inline in the chat.
  */
 const SIZES: Record<string, [number, number]> = { square: [1024, 1024], portrait: [768, 1344], landscape: [1344, 768] };
@@ -38,8 +38,12 @@ async function cloudflare(prompt: string, seed: number, signal: AbortSignal): Pr
 }
 
 async function pollinations(prompt: string, w: number, h: number, seed: number, signal: AbortSignal): Promise<Gen> {
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 1500))}?width=${w}&height=${h}&seed=${seed}&nologo=true&model=flux`;
-  const res = await fetch(url, { signal: timeoutSignal(signal, TIMEOUT_MS) });
+  // With POLLINATIONS_API_KEY (sk_…): the keyed API, no watermark and no per-IP wait. Without it: the keyless classic endpoint.
+  const key = process.env.POLLINATIONS_API_KEY;
+  const q = `width=${w}&height=${h}&seed=${seed}&nologo=true&model=flux`;
+  const p = encodeURIComponent(prompt.slice(0, 1500));
+  const url = key ? `https://gen.pollinations.ai/image/${p}?${q}` : `https://image.pollinations.ai/prompt/${p}?${q}`;
+  const res = await fetch(url, { headers: key ? { Authorization: `Bearer ${key}` } : undefined, signal: timeoutSignal(signal, TIMEOUT_MS) });
   const mime = res.headers.get('content-type') ?? '';
   if (res.status === 402 || res.status === 429) throw new Error('The free image server is busy; try again in about a minute');
   if (!res.ok || !mime.startsWith('image/')) throw new Error(`Pollinations: HTTP ${res.status}`);

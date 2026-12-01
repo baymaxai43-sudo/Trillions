@@ -33,6 +33,8 @@ services:
         sync: false
       - key: CLOUDFLARE_AI_TOKEN
         sync: false
+      - key: POLLINATIONS_API_KEY
+        sync: false
       # GitHub → Vercel preview pipeline (publish_website): a server-side PAT
       # with `repo` scope. Never commit a value here; set it in the dashboard.
       - key: PREVIEW_GITHUB_TOKEN
